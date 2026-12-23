@@ -133,3 +133,36 @@ export function hardenWindow(win, { isApp = isAppUrl } = {}) {
   wc.on('will-redirect', block);
   wc.on('will-attach-webview', (e) => e.preventDefault());
 }
+
+// PDF 미리보기: app://pdf/<무작위 토큰>.pdf 로 미리보기 창에 등록한 파일 하나만 내려 준다(file:// 를 쓰지 않으려고).
+// 토큰은 창마다 새로 만들고 창이 닫히면 지운다. 앱 창(app://careerdesk)에서는 이 주소로 이동할 수 없다(isAppUrl 이 아님).
+export const PDF_HOST = 'pdf';
+export function createPdfPreviewRegistry({ readFile, randomToken }) {
+  const files = new Map();
+  const urlOf = (token) => `${APP_SCHEME}://${PDF_HOST}/${token}.pdf`;
+  return {
+    register(absPath) {
+      const token = randomToken();
+      if (!/^[A-Za-z0-9_-]{22,}$/.test(token)) throw new Error('미리보기 토큰이 올바르지 않습니다.');
+      files.set(token, absPath);
+      return { token, url: urlOf(token) };
+    },
+    unregister(token) { files.delete(token); },
+    size: () => files.size,
+    isPdfUrl(url) {
+      try { const u = new URL(url); return u.protocol === `${APP_SCHEME}:` && u.host === PDF_HOST; } catch { return false; }
+    },
+    async handle(request) {
+      const plain = (msg, status) => new Response(msg, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      if (request.method !== 'GET' && request.method !== 'HEAD') return plain('허용되지 않은 요청', 405);
+      let u;
+      try { u = new URL(request.url); } catch { return plain('없는 파일', 404); }
+      const m = /^\/([A-Za-z0-9_-]{22,})\.pdf$/.exec(u.pathname);
+      const abs = m && u.host === PDF_HOST && !u.search ? files.get(m[1]) : null;
+      if (!abs) return plain('없는 파일', 404);
+      try {
+        return new Response(await readFile(abs), { status: 200, headers: { 'content-type': 'application/pdf', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' } });
+      } catch { return plain('없는 파일', 404); }
+    },
+  };
+}

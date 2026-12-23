@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, shell, session, dialog, clipboard, protoco
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import crypto from 'node:crypto';
 
 import { APP_PRIVILEGED_SCHEMES } from './security.js';
 
@@ -86,7 +87,9 @@ async function runApp() {
     if (!smoke || smokeStarted || !loaded || !readyInfo || !win || !smokeIds) return;
     smokeStarted = true;
     try {
-      const { smokeScript } = await import('./smoke.js');
+      const { smokeScript, makeSmokePdfs } = await import('./smoke.js');
+      // 첨부용 한글 PDF 두 개(대화상자 대신 순서대로 고른 것으로 친다). 주 창이 뜬 뒤에 만든다(숨은 창만 남았다 닫히면 앱이 꺼지므로).
+      smokePicks.push(...await makeSmokePdfs({ BrowserWindow, dir: path.join(path.dirname(state.libraryPath), 'smoke-files') }));
       const res = await win.webContents.executeJavaScript(smokeScript(smokeIds));
       await new Promise((r) => setTimeout(r, 200)); // 마지막 콘솔 메시지가 도착할 시간
       const rt = await (await import('./smoke.js')).runRealtimeCheck({ win, libraryPath: state.libraryPath, execPath: process.execPath });
@@ -109,6 +112,14 @@ async function runApp() {
           await new Promise((x) => setTimeout(x, 800));
           fs.writeFileSync(path.join(process.env.SMOKE_SHOT_DIR, `${name}.png`), (await win.webContents.capturePage()).toPNG());
         }
+      }
+      // PDF 미리보기 창이 실제로 PDF 를 열었는지(렌더러에서는 볼 수 없어서 여기서 확인)
+      res.checks.push(['PDF 미리보기 창', Boolean(lastPreview?.loaded) && !lastPreview?.error && /\.pdf$/i.test(decodeURIComponent(lastPreview.win.webContents.getURL()))]);
+      if (process.env.SMOKE_SHOT_DIR && lastPreview?.loaded) {
+        await new Promise((x) => setTimeout(x, 1500));
+        lastPreview.win.webContents.invalidate();
+        await new Promise((x) => setTimeout(x, 500));
+        fs.writeFileSync(path.join(process.env.SMOKE_SHOT_DIR, 'pdf-preview.png'), (await lastPreview.win.webContents.capturePage()).toPNG());
       }
       const bad = res.routes.filter((r) => r.state !== 'ready' || !r.title);
       const failedChecks = res.checks.filter(([, ok]) => !ok).map(([n]) => n);
@@ -141,8 +152,11 @@ async function runApp() {
   sec.hardenSession(session.defaultSession);
   // 렌더러 파일은 app://careerdesk/ 로만 내려 준다 (renderer 폴더 안의 파일만, 경로 탈출 거부).
   const { readFile } = await import('node:fs/promises');
-  protocol.handle(sec.APP_SCHEME, sec.createAppProtocolHandler({ readFile }));
+  const appHandler = sec.createAppProtocolHandler({ readFile });
+  const pdfRegistry = sec.createPdfPreviewRegistry({ readFile, randomToken: () => crypto.randomBytes(24).toString('base64url') });
+  protocol.handle(sec.APP_SCHEME, (req) => (pdfRegistry.isPdfUrl(req.url) ? pdfRegistry.handle(req) : appHandler(req)));
 
+  const smokePicks = []; // 스모크: 파일 대화상자 대신 미리 만든 파일을 순서대로 돌려준다
   if (smoke) {
     const { seedSmokeData } = await import('./smoke.js');
     smokeIds = await seedSmokeData({ library: state.library, collector });
@@ -157,12 +171,35 @@ async function runApp() {
   notion.refreshAuto();
   app.on('will-quit', () => notion.stopAuto());
 
+  // PDF 미리보기: 크로뮴 내장 PDF 뷰어가 있는 별도 창. 그 PDF 파일 말고 다른 곳으로는 이동·새 창을 막는다.
+  const previews = new Set();
+  let lastPreview = null;
+  const previewPdf = async (abs, title) => {
+    const { token, url: target } = pdfRegistry.register(abs);
+    const pw = new BrowserWindow({
+      width: 920, height: 1080, show: !smoke, autoHideMenuBar: true, backgroundColor: '#525659', title: `${title} · 미리보기`,
+      webPreferences: { plugins: true, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, webviewTag: false },
+    });
+    pw.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    pw.webContents.on('will-navigate', (e, url) => { if (url !== target) e.preventDefault(); });
+    pw.webContents.on('will-redirect', (e) => e.preventDefault());
+    pw.webContents.on('will-attach-webview', (e) => e.preventDefault());
+    pw.on('page-title-updated', (e) => e.preventDefault());
+    previews.add(pw);
+    pw.on('closed', () => { previews.delete(pw); pdfRegistry.unregister(token); });
+    const rec = { win: pw, loaded: false, error: null };
+    lastPreview = rec;
+    pw.webContents.on('did-fail-load', (_e, code, desc) => { rec.error = `${code} ${desc}`; });
+    await pw.loadURL(target).then(() => { rec.loaded = true; }, (e) => { rec.error = e.message; throw new Error('PDF 미리보기를 열지 못했습니다.'); });
+  };
+
   registerIpc({
-    ipcMain, shell, collector, notion,
+    ipcMain, shell, collector, notion, previewPdf,
     getState: () => state,
     isAppUrl: sec.isAppUrl,
     // 첨부 파일 선택: 파일 경로는 이 대화상자에서만 얻는다 (렌더러가 경로를 보내지 못함).
     pickFile: async () => {
+      if (smoke) return smokePicks.shift() ?? null;
       const r = await dialog.showOpenDialog(win, {
         title: '첨부할 파일 선택', properties: ['openFile'],
         filters: [{ name: '문서 (pdf, docx, doc, hwp, hwpx, md, txt)', extensions: ['pdf', 'docx', 'doc', 'hwp', 'hwpx', 'md', 'txt'] }],
@@ -194,6 +231,7 @@ async function runApp() {
   if (smoke) winOpts.webPreferences = { ...winOpts.webPreferences, backgroundThrottling: false };
   win = new BrowserWindow(winOpts);
   sec.hardenWindow(win);
+  win.on('closed', () => { for (const p of previews) if (!p.isDestroyed()) p.destroy(); });
   win.once('ready-to-show', () => { if (!smoke) win.show(); });
   win.webContents.on('did-finish-load', () => { loaded = true; maybeFinishSmoke(); });
   win.webContents.on('did-fail-load', (_e, code, desc, url) => {

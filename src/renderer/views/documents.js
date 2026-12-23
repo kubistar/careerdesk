@@ -63,16 +63,29 @@ function createDocumentModal(ctx) {
   const kind = select(Object.entries(DOC_KIND_LABELS), 'resume');
   const title = tagged(textInput('', { placeholder: '예: 공통 이력서', maxlength: 200 }), 'doc-title');
   const status = h('div');
+  const fromFile = async () => {
+    status.replaceChildren();
+    try {
+      const r = await api.createDocumentFromFile({ kind: kind.value, title: title.value.trim() });
+      if (!r) return; // 파일 고르기 취소
+      modal.close();
+      ctx.toast(`"${r.document.data.title}" 서류를 만들고 파일을 v001 로 넣었습니다.`);
+      ctx.navigate(`#/documents/${r.document.id}/${r.number}`);
+    } catch (e) { status.replaceChildren(errorBox(e.message, e.errors)); }
+  };
   const modal = openModal({
-    title: '문서 만들기', width: 480,
+    title: '문서 만들기', width: 520,
     content: h('div', null, field('종류', kind), field('제목', title), status,
-      h('div', { class: 'row end' }, button('만들기', { variant: 'primary', action: 'confirm-create-document', onClick: async () => {
-        try {
-          const rec = await api.create('document', { kind: kind.value, title: title.value.trim() });
-          modal.close();
-          ctx.navigate(`#/documents/${rec.id}`);
-        } catch (e) { status.replaceChildren(errorBox(e.message, e.errors)); }
-      } }))),
+      h('p', { class: 'hint' }, '이미 PDF(또는 docx·hwp)로 만든 이력서가 있으면 "PDF로 시작"을 누르세요. 그 파일이 첫 버전(v001)이 되고, 제목을 비우면 파일 이름을 씁니다.'),
+      h('div', { class: 'row end' },
+        button('PDF로 시작…', { action: 'create-document-from-file', onClick: fromFile }),
+        button('빈 문서 만들기', { variant: 'primary', action: 'confirm-create-document', onClick: async () => {
+          try {
+            const rec = await api.create('document', { kind: kind.value, title: title.value.trim() });
+            modal.close();
+            ctx.navigate(`#/documents/${rec.id}`);
+          } catch (e) { status.replaceChildren(errorBox(e.message, e.errors)); }
+        } }))),
   });
 }
 
@@ -109,7 +122,7 @@ async function docPane(ctx, { doc, tree, postings, experiences, wantNumber }) {
       h('div', { class: 'kv' }, badge(DOC_KIND_LABELS[d.kind], 'accent'), base ? badge('공고용 사본') : badge('원본')),
       h('div', { class: 'row wrap', style: { marginTop: '0' } },
         !base ? button('공고용 사본 만들기', { action: 'copy-for-posting', onClick: () => copyModal(ctx, doc, postings, copies) }) : null,
-        button('파일 첨부', { action: 'attach-file', onClick: attach }),
+        button('PDF·파일 첨부', { action: 'attach-file', title: '고른 파일을 새 버전으로 넣습니다', onClick: attach }),
         button('휴지통으로', { variant: 'danger', onClick: trash }))),
     h('div', { class: 'row' }, titleInput, button('이름 바꾸기', { onClick: rename })),
     base ? h('p', { class: 'hint' }, '원본: ', h('a', { href: `#/documents/${base.id}` }, base.data.title), posting ? [' · 공고: ', h('a', { href: `#/postings/${posting.id}` }, posting.data.title)] : null) : null,
@@ -253,10 +266,32 @@ function fileView(ctx, doc, full) {
   const v = full.version;
   return card(`${vLabel(v.number)} 첨부 파일`,
     v.submitted ? lockBanner() : null,
-    h('ul', { class: 'list-plain' }, full.files.map((f) => h('li', null,
-      `${f.name} · ${(f.size / 1024).toFixed(1)}KB · sha256 ${f.sha256.slice(0, 12)}… `,
-      button('열기', { onClick: () => api.openLibraryFile(f.relPath).catch((e) => ctx.toast(e.message, 'error')) })))),
-    h('p', { class: 'hint' }, '첨부 파일은 라이브러리 폴더로 복사해 둔 사본입니다. 원본 파일은 그대로입니다.'),
+    h('ul', { class: 'list-plain file-list' }, full.files.map((f) => {
+      const isPdf = /\.pdf$/i.test(f.name);
+      const textBox = h('div', { class: 'file-text', dataset: { role: 'file-text' } });
+      const showText = async (btn) => {
+        if (textBox.childNodes.length) { textBox.replaceChildren(); btn.textContent = '글자 보기'; return; }
+        btn.disabled = true;
+        try {
+          const r = await api.fileText(doc.id, v.number, f.name);
+          textBox.replaceChildren(
+            h('p', { class: 'hint' }, `파일에서 뽑은 글자${r.pages ? ` · ${r.pages}쪽` : ''}${r.truncated ? ' · 너무 길어 앞부분만' : ''}. 버전 비교에 이 글자를 씁니다.`),
+            r.text.trim() ? h('pre', { class: 'pre file-text-body' }, r.text) : h('p', { class: 'muted' }, '글자를 찾지 못했습니다. 스캔한 이미지 PDF 일 수 있습니다.'));
+          btn.textContent = '글자 숨기기';
+        } catch (e) { ctx.toast(e.message, 'error'); } finally { btn.disabled = false; }
+      };
+      const canText = /\.(pdf|md|txt)$/i.test(f.name);
+      const textBtn = canText ? button('글자 보기', { action: 'file-text' }) : null;
+      textBtn?.addEventListener('click', () => showText(textBtn));
+      return h('li', { dataset: { file: f.name } },
+        h('div', { class: 'row wrap', style: { marginTop: '0', alignItems: 'center' } },
+          h('strong', null, f.name), h('span', { class: 'muted' }, `${(f.size / 1024).toFixed(1)}KB`),
+          isPdf ? button('미리보기', { variant: 'primary', action: 'preview-file', onClick: () => api.previewFile(doc.id, v.number, f.name).catch((e) => ctx.toast(e.message, 'error')) }) : null,
+          button(isPdf ? 'PDF 앱으로 열기' : '열기', { onClick: () => api.openLibraryFile(f.relPath).catch((e) => ctx.toast(e.message, 'error')) }),
+          textBtn),
+        textBox);
+    })),
+    h('p', { class: 'hint' }, '첨부 파일은 라이브러리 폴더로 복사해 둔 사본입니다. 원본 파일은 그대로입니다. 고친 PDF 는 "PDF·파일 첨부"로 새 버전을 만들면 "버전 비교"에서 바뀐 글자를 볼 수 있습니다.'),
     h('div', { class: 'row' },
       !v.submitted && !v.draft ? button('제출본으로 표시', { action: 'submit-version', onClick: async () => {
         if (!(await confirmDialog(`${vLabel(v.number)} 을(를) 제출본으로 표시할까요? 되돌릴 수 없습니다.`, { okLabel: '제출본으로 표시' }))) return;

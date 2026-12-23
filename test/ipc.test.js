@@ -19,15 +19,17 @@ async function setup() {
   const handlers = new Map();
   const opened = [];
   const picker = { next: null };
+  const previewed = [];
   registerIpc({
     ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
     shell: { openExternal: async (u) => { opened.push(u); }, openPath: async () => '' },
     getState: () => state, isAppUrl: (u) => u === 'app://careerdesk/index.html',
     collector: createCollector({ getState: () => state, fetcher }),
     pickFile: async () => picker.next,
+    previewPdf: async (abs, title) => { previewed.push({ abs, title }); },
   });
   const call = (ch, ...args) => handlers.get(ch)({ senderFrame: { url: 'app://careerdesk/index.html' } }, ...args);
-  return { library, handlers, call, fetched, opened, picker, root, done: () => fs.rm(root, { recursive: true, force: true }) };
+  return { library, handlers, call, fetched, opened, picker, previewed, root, done: () => fs.rm(root, { recursive: true, force: true }) };
 }
 
 test('앱 밖 프레임에서 온 요청은 모든 채널에서 거부', async () => {
@@ -162,6 +164,49 @@ test('지원 현황 IPC: 일반 create/update 로는 못 만들고, 전용 채�
   assert.equal((await t.call('application:update', app.record.id, { result: 'x' })).ok, false);
   assert.equal((await t.call('application:update', app.record.id, { deadline: '내일' })).ok, false);
   assert.equal((await t.call('application:create', 'pst_x')).ok, false);
+  await t.done();
+});
+
+test('서류 IPC: PDF로 서류 시작·글자 뽑기·미리보기는 버전에 있는 파일만, 대화상자가 고른 파일만', async () => {
+  const t = await setup();
+  const { makePdf } = await import('./helpers/pdf.js');
+  // 취소하면 아무것도 만들지 않는다
+  assert.equal((await t.call('document:createFromFile', { kind: 'resume', title: '' })).value, null);
+  assert.equal((await t.library.list('document')).length, 0);
+  const pdf = path.join(t.root, '내 이력서 2026.pdf');
+  await fs.writeFile(pdf, makePdf([['Hong Gildong', 'Backend developer']]));
+  t.picker.next = pdf;
+  const r = await t.call('document:createFromFile', { kind: 'resume', title: '' });
+  assert.equal(r.ok, true, JSON.stringify(r.error));
+  assert.equal(r.value.document.data.title, '내 이력서 2026', '제목이 비면 파일 이름');
+  assert.equal(r.value.number, 1);
+  const docId = r.value.document.id;
+  const tx = await t.call('document:fileText', docId, 1, '내 이력서 2026.pdf');
+  assert.equal(tx.ok, true, JSON.stringify(tx.error));
+  assert.match(tx.value.text, /Backend developer/);
+  assert.equal(tx.value.pages, 1);
+  // 버전에 없는 이름·경로 탈출·잘못된 번호는 거부
+  assert.equal((await t.call('document:fileText', docId, 1, '../../library.json')).ok, false);
+  assert.equal((await t.call('document:fileText', docId, 1, 'version.json')).ok, false);
+  assert.equal((await t.call('document:fileText', docId, 0, '내 이력서 2026.pdf')).ok, false);
+  // 미리보기: PDF 만, 라이브러리 안 사본 경로로
+  assert.equal((await t.call('document:previewFile', docId, 1, '내 이력서 2026.pdf')).ok, true);
+  assert.equal(t.previewed.length, 1);
+  assert.ok(t.previewed[0].abs.startsWith(t.library.root), '원본이 아니라 라이브러리 사본을 연다');
+  const txt = path.join(t.root, 'memo.txt');
+  await fs.writeFile(txt, '메모');
+  t.picker.next = txt;
+  const r2 = await t.call('document:createFromFile', { kind: 'portfolio', title: '메모 문서' });
+  assert.equal((await t.call('document:previewFile', r2.value.document.id, 1, 'memo.txt')).ok, false, 'PDF 가 아니면 미리보기 거부');
+  assert.equal((await t.call('document:fileText', r2.value.document.id, 1, 'memo.txt')).value.text, '메모');
+  // 허용하지 않는 파일이면 빈 서류를 남기지 않는다
+  const bad = path.join(t.root, 'run.exe');
+  await fs.writeFile(bad, 'MZ');
+  t.picker.next = bad;
+  const before = (await t.library.list('document')).length;
+  assert.equal((await t.call('document:createFromFile', { kind: 'resume', title: 'x' })).ok, false);
+  assert.equal((await t.library.list('document')).length, before);
+  assert.equal((await t.call('document:createFromFile', { kind: 'boss' })).ok, false);
   await t.done();
 });
 

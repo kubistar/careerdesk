@@ -143,3 +143,25 @@ test('ui/dom.js h(): 위험한 속성 거부 (소스 검사)', async () => {
   assert.ok(src.includes('safeUrl'));
   assert.ok(src.includes('createTextNode'));
 });
+
+test('PDF 미리보기 주소: 등록한 토큰의 파일만, GET 만, 앱 화면 주소로는 보지 않는다', async () => {
+  const { createPdfPreviewRegistry, isAppUrl } = await import('../src/main/security.js');
+  const reads = [];
+  const reg = createPdfPreviewRegistry({ readFile: async (p) => { reads.push(p); return Buffer.from('%PDF-1.4'); }, randomToken: () => 'A'.repeat(32) });
+  const { token, url } = reg.register('C:\\lib\\documents\\a.pdf');
+  assert.equal(url, `app://pdf/${token}.pdf`);
+  assert.equal(isAppUrl(url), false, '앱 창이 이 주소로 이동할 수 없다');
+  assert.equal(reg.isPdfUrl(url), true);
+  assert.equal(reg.isPdfUrl('app://careerdesk/index.html'), false);
+  const ok = await reg.handle(new Request(url));
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('content-type'), 'application/pdf');
+  for (const bad of [`app://pdf/${'B'.repeat(32)}.pdf`, `app://pdf/${token}.pdf?x=1`, 'app://pdf/../index.html', `app://pdf/${token}`, `app://careerdesk/${token}.pdf`]) {
+    assert.equal((await reg.handle(new Request(bad))).status, 404, bad);
+  }
+  assert.equal((await reg.handle(new Request(url, { method: 'POST', body: 'x' }))).status, 405);
+  reg.unregister(token);
+  assert.equal((await reg.handle(new Request(url))).status, 404, '창을 닫으면 더 못 읽는다');
+  assert.deepEqual(reads, ['C:\\lib\\documents\\a.pdf']);
+  assert.throws(() => createPdfPreviewRegistry({ readFile: async () => null, randomToken: () => 'short' }).register('x'));
+});

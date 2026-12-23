@@ -80,10 +80,24 @@ export async function render(ctx, { doc, tree }) {
   toggle.querySelector('input').addEventListener('change', (e) => { onlyChanges = e.target.checked; draw(); });
 
   const fmtA = A.version.format; const fmtB = B.version.format;
+  // 첨부 파일 버전은 PDF·md·txt 에서 뽑은 글자로 비교한다(docx·hwp 는 파일 정보만).
+  const [fileA, fileB] = await Promise.all([fileVersionText(A), fileVersionText(B)]);
   const draw = () => {
     if (fmtA === 'file' || fmtB === 'file') {
-      summary.replaceChildren(h('span', { class: 'muted' }, '첨부 파일 버전은 내용 대신 파일 이름·크기·지문(sha256)을 비교합니다.'));
-      body.replaceChildren(fileCompare(A, B));
+      const bad = [fileA, fileB].find((x) => x && !x.ok);
+      if (bad) {
+        summary.replaceChildren(h('span', { class: 'muted' }, bad.message));
+        body.replaceChildren(fileCompare(A, B));
+        return;
+      }
+      const ta = fmtA === 'file' ? fileA.text : fmtA === 'cover_letter' ? itemsAsText(A.items) : (A.content ?? '');
+      const tb = fmtB === 'file' ? fileB.text : fmtB === 'cover_letter' ? itemsAsText(B.items) : (B.content ?? '');
+      const { rows, stats } = diffText(ta, tb);
+      const note = [fileA, fileB].some((x) => x?.truncated) ? ' · 긴 파일이라 앞부분만 비교' : '';
+      summary.replaceChildren(h('span', null, statLine(stats, `바뀐 줄 ${stats.changedLines}`), h('span', { class: 'muted' }, ` · 첨부 파일에서 뽑은 글자로 비교${note}`)));
+      body.replaceChildren(
+        stats.identical ? emptyState('두 버전의 글자가 같습니다.', '글자는 같아도 글꼴·배치가 다를 수 있습니다. 미리보기로 확인하세요.') : diffBlock(rows, onlyChanges),
+        h('details', { class: 'compare-files' }, h('summary', null, '파일 정보 비교'), fileCompare(A, B)));
       return;
     }
     if (fmtA === 'cover_letter' && fmtB === 'cover_letter') {
@@ -115,6 +129,21 @@ export async function render(ctx, { doc, tree }) {
       h('div', { class: 'compare-heads' }, head(before, 'before'), head(after, 'after')),
       h('div', { class: 'row between' }, summary, toggle)),
     card(null, body));
+}
+
+/** 첨부 파일 버전 → {ok, text, truncated} 또는 {ok:false, message}. 파일 버전이 아니면 null. */
+async function fileVersionText(full) {
+  if (full.version.format !== 'file') return null;
+  const files = (full.files ?? []).filter((f) => /\.(pdf|md|txt)$/i.test(f.name));
+  if (!files.length) return { ok: false, message: `${vLabel(full.version.number)} 의 첨부 파일은 글자를 뽑을 수 없는 형식이라(PDF·md·txt 만 가능) 파일 정보만 비교합니다.` };
+  try {
+    const parts = await Promise.all(files.map((f) => api.fileText(full.version.docId, full.version.number, f.name)));
+    const text = parts.length === 1 ? parts[0].text : parts.map((p, i) => `[${files[i].name}]\n${p.text}`).join('\n\n');
+    if (!text.trim()) return { ok: false, message: `${vLabel(full.version.number)} 의 PDF 에서 글자를 찾지 못했습니다(스캔한 이미지 PDF 일 수 있음). 파일 정보만 비교합니다.` };
+    return { ok: true, text, truncated: parts.some((p) => p.truncated) };
+  } catch (e) {
+    return { ok: false, message: `${vLabel(full.version.number)} 의 글자를 읽지 못했습니다: ${e.message}` };
+  }
 }
 
 function statLine(stats, extra) {

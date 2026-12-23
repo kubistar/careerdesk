@@ -262,3 +262,8 @@ body { word-break: keep-all; overflow-wrap: break-word; }
 .compare-item.s-added { border-color: #a6f4c5; }
 .compare-item.s-removed { border-color: #fecdca; opacity: .85; }
 .compare-item del { color: #912018; } .compare-item ins { color: #05603a; text-decoration: none; }
+
+/* 첨부 파일 */
+.file-list > li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.file-list > li:last-child { border-bottom: 0; }
+.file-text-body { max-height: 360px; overflow: auto; font-size: 13px; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }

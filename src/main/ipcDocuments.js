@@ -1,8 +1,11 @@
 // 서류·지원 현황 IPC. ipc.js 의 secure() 래퍼를 받아 쓴다 (발신 프레임 검사는 거기서 한다).
+import path from 'node:path';
 import { isId } from '../core/ids.js';
+import { isInside } from '../core/fsutil.js';
+import { fileText } from '../core/fileText.js';
 import { ENUMS } from '../core/schema.js';
 import {
-  addVersion, readVersion, updateVersion, submitVersion, documentTree, coverLetterItems, createPostingCopy,
+  addVersion, readVersion, updateVersion, submitVersion, documentTree, coverLetterItems, createPostingCopy, createDocument,
 } from '../core/documents.js';
 import {
   createApplication, changeStage, updateApplication, linkSubmittedVersion, unlinkSubmittedVersion, setPostingStatus, APPLICATION_STATUSES,
@@ -37,7 +40,7 @@ const summarize = (rec) => ({ id: rec.id, kind: rec.kind, data: rec.data, body: 
  * pickFile: main 이 넘겨 주는 파일 대화상자 함수. 사용자가 고른 경로(문자열) 또는 null(취소)을 돌려준다.
  * 렌더러는 파일 경로를 직접 보낼 수 없다.
  */
-export function registerDocumentIpc({ secure, getState, pickFile }) {
+export function registerDocumentIpc({ secure, getState, pickFile, previewPdf }) {
   const lib = () => getState().library;
 
   secure('document:tree', async () => documentTree(lib()));
@@ -81,6 +84,53 @@ export function registerDocumentIpc({ secure, getState, pickFile }) {
       format: 'file', attachments: paths.map((sourcePath) => ({ sourcePath })), note: optStr(o.note ?? '', 1000, '메모'), basedOn,
     });
     return { version: r.version, number: r.number };
+  });
+
+  // 파일(PDF 등)로 새 서류 시작: 대화상자에서 고른 파일을 v001 로 넣는다. 취소면 아무것도 만들지 않는다.
+  secure('document:createFromFile', async (opts) => {
+    const o = checkObject(opts ?? {}, '옵션');
+    if (!ENUMS.DOC_KINDS.includes(o.kind)) throw new Error('서류 종류가 올바르지 않습니다.');
+    const title = optStr(o.title ?? '', 200, '제목').trim();
+    if (typeof pickFile !== 'function') throw new Error('파일 선택을 쓸 수 없습니다.');
+    const picked = await pickFile();
+    if (!picked) return null;
+    const sourcePath = Array.isArray(picked) ? picked[0] : picked;
+    const fallback = path.basename(sourcePath).replace(/\.[^.]+$/, '').slice(0, 200).trim() || '첨부한 서류';
+    const doc = await createDocument(lib(), { kind: o.kind, title: title || fallback });
+    try {
+      const r = await addVersion(lib(), doc.id, { format: 'file', attachments: [{ sourcePath }], note: optStr(o.note ?? '', 1000, '메모') ?? '' });
+      return { document: summarize(doc), number: r.number };
+    } catch (e) {
+      await lib().trash(doc.id).catch(() => {}); // 첨부에 실패하면 빈 서류를 남기지 않는다(휴지통에서 되살릴 수 있음)
+      throw e;
+    }
+  });
+
+  /** 버전의 첨부 파일 하나 → 라이브러리 안 절대 경로(이름은 버전 기록에 있는 것만). */
+  const versionFile = async (docId, number, name) => {
+    checkId(docId, 'doc', '문서 ID'); checkNumber(number);
+    if (typeof name !== 'string' || !name || name.length > 255) throw new Error('파일 이름이 올바르지 않습니다.');
+    const full = await readVersion(lib(), docId, number);
+    const f = (full.files ?? []).find((x) => x.name === name);
+    if (!f) throw new Error('이 버전에 그런 첨부 파일이 없습니다.');
+    const root = getState().libraryPath;
+    const abs = path.resolve(root, f.relPath);
+    if (!isInside(root, abs)) throw new Error('라이브러리 밖의 파일입니다.');
+    return { abs, file: f, version: full.version };
+  };
+  // 첨부 파일의 글자(버전 비교용). PDF·md·txt 만.
+  secure('document:fileText', async (docId, number, name) => {
+    const { abs } = await versionFile(docId, number, name);
+    const r = await fileText(lib(), abs, { name });
+    return { text: r.text, pages: r.pages ?? null, truncated: r.truncated };
+  });
+  // PDF 미리보기 창(앱 안). PDF 만.
+  secure('document:previewFile', async (docId, number, name) => {
+    const { abs, file, version } = await versionFile(docId, number, name);
+    if (path.extname(file.name).toLowerCase() !== '.pdf') throw new Error('PDF 만 앱 안에서 미리 볼 수 있습니다. 다른 파일은 "열기"를 쓰세요.');
+    if (typeof previewPdf !== 'function') throw new Error('미리보기를 쓸 수 없습니다.');
+    await previewPdf(abs, `${file.name} · v${String(version.number).padStart(3, '0')}`);
+    return true;
   });
 
   secure('document:copyForPosting', async (baseDocId, postingId, opts) => {

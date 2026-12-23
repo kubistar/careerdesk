@@ -1,5 +1,28 @@
 // --smoke 용: 임시 라이브러리에 예시 데이터를 넣고, 화면들이 에러 없이 뜨는지 렌더러에서 확인한다.
 // Electron 을 import 하지 않는다 (main.js 가 창·콘솔 수집을 맡는다).
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** 첨부 시험용 한글 PDF 두 개(v1, 고친 v2)를 숨은 창의 printToPDF 로 만든다. 반환: 파일 경로 배열. */
+export async function makeSmokePdfs({ BrowserWindow, dir }) {
+  fs.mkdirSync(dir, { recursive: true });
+  const docs = [
+    ['스모크 이력서 PDF.pdf', ['홍길동', '백엔드 개발자', 'Java, Spring 으로 주문 API 를 만들었습니다.', '응답 시간을 30% 줄였습니다.']],
+    ['스모크 이력서 PDF 수정.pdf', ['홍길동', '백엔드 개발자', 'Java, Spring, Kubernetes 로 주문 API 를 만들었습니다.', '응답 시간을 45% 줄였습니다.', '새로 넣은 줄입니다.']],
+  ];
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false } });
+  const out = [];
+  try {
+    for (const [name, lines] of docs) {
+      const html = `<!doctype html><meta charset="utf-8"><body style="font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;font-size:14pt">${lines.map((l) => `<p>${l}</p>`).join('')}</body>`;
+      await w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, await w.webContents.printToPDF({ pageSize: 'A4' }));
+      out.push(file);
+    }
+  } finally { w.destroy(); }
+  return out;
+}
 
 export async function seedSmokeData({ library, collector }) {
   const role = await library.create('role', { name: '백엔드 개발자' }, '직무 메모 예시');
@@ -262,6 +285,34 @@ export function smokeScript(ids) {
     await waitFor(() => q('[data-compare="before"]')?.value === '2');
     results.shotRoutes = { compare: 'documents/' + docId + '/compare/1/2' };
     results.checks.push(['버전 비교 맞바꾸기', q('[data-compare="before"]')?.value === '2' && q('[data-compare="after"]')?.value === '1']);
+
+    // PDF: "PDF로 시작"으로 서류 만들기 → 글자 보기 → PDF 새 버전 첨부 → 버전 비교(뽑은 글자) → 미리보기 창
+    await visit('#/documents');
+    q('[data-action="create-document"]').click();
+    await wait(100);
+    q('.modal [data-action="create-document-from-file"]').click();
+    await waitFor(() => location.hash.startsWith('#/documents/doc_') && location.hash.endsWith('/1') && Boolean(q('[data-action="preview-file"]')), 8000);
+    await waitReady();
+    const pdfDocId = location.hash.split('/')[2];
+    const pdfTree = await window.api.documentTree();
+    const pdfDoc = pdfTree.ok ? pdfTree.value.find((d) => d.id === pdfDocId) : null;
+    results.checks.push(['PDF로 서류 시작', Boolean(pdfDoc) && pdfDoc.data.title === '스모크 이력서 PDF' && pdfDoc.versions.length === 1 && pdfDoc.versions[0].format === 'file']);
+    q('[data-action="file-text"]').click();
+    await waitFor(() => (q('[data-role="file-text"]')?.textContent ?? '').includes('홍길동'), 15000);
+    results.checks.push(['PDF 글자 뽑기(한글)', (q('[data-role="file-text"]')?.textContent ?? '').includes('백엔드 개발자')]);
+    q('[data-action="attach-file"]').click();
+    await waitFor(() => location.hash === '#/documents/' + pdfDocId + '/2', 8000);
+    await waitReady();
+    q('[data-action="compare-versions"]').click();
+    await waitFor(() => location.hash.includes('/compare') && Boolean(q('[data-role="diff"]')), 15000);
+    await waitReady();
+    const pdfDiff = q('[data-role="diff"]')?.textContent ?? '';
+    results.checks.push(['PDF 버전 비교', pdfDiff.includes('Kubernetes') && pdfDiff.includes('45') && (q('[data-role="compare-summary"]')?.textContent ?? '').includes('첨부 파일에서 뽑은 글자')]);
+    results.shotRoutes.pdfCompare = location.hash.slice(2);
+    await visit('#/documents/' + pdfDocId + '/2');
+    results.shotRoutes.pdfDoc = 'documents/' + pdfDocId + '/1';
+    q('[data-action="preview-file"]').click();
+    await wait(1500);
 
     // 공고용 사본이 공고 상세의 "연결된 서류"에 보인다
     const copy = await window.api.copyDocumentForPosting(docId, ids.postingId);

@@ -11,6 +11,12 @@ files:
   - package.json
   # 스모크 점검 전용 코드는 설치본에 넣지 않는다 (main.js 가 --smoke 일 때만 동적으로 불러온다).
   - "!src/main/smoke.js"
+  # pdf.js 는 PDF 글자 뽑기(Node)에만 쓴다: legacy/build 의 pdf.mjs·pdf.worker.mjs 와 한글용 cmaps 만 남긴다.
+  - "!node_modules/pdfjs-dist/{build,web,types,image_decoders,wasm,iccs,standard_fonts}/**"
+  - "!node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+  - "!node_modules/pdfjs-dist/legacy/build/{pdf.min.mjs,pdf.worker.min.mjs,pdf.sandbox*,pdf.renderer*,*.map,*.d.mts}"
+  # 페이지 그림 그리기용 선택 의존성(네이티브). 글자 뽑기에는 필요 없다.
+  - "!node_modules/@napi-rs/**"
 # 보안 fuse (PLAN 5번). electron-builder 가 @electron/fuses 로 패키징 때 실행 파일에 굽는다.
 electronFuses:
   runAsNode: false

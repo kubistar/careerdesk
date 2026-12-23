@@ -65,7 +65,7 @@ const READ_ONLY_CHANNELS = new Set([
   'notion:status', 'mcp:snippets',
 ]);
 
-export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, collector, pickFile, pickFolder, clipboard, appInfo, notion }) {
+export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, collector, pickFile, pickFolder, clipboard, appInfo, notion, previewPdf }) {
   const secure = (channel, fn) => {
     ipcMain.handle(channel, async (event, ...args) => {
       const url = event.senderFrame?.url ?? '';
@@ -142,7 +142,7 @@ export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, colle
   secure('company:saveAnswer', async (input) => summarize(await collector.saveAnswer(checkObject(input, '답'))));
   secure('role:report', async (input) => collector.roleReport(checkObject(input, '요청')));
 
-  registerDocumentIpc({ secure, getState, pickFile });
+  registerDocumentIpc({ secure, getState, pickFile, previewPdf });
   registerAiIpc({ secure, getState, shell, clipboard, pickFolder, appInfo });
   if (notion) registerNotionIpc({ secure, notion });
 
