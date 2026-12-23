@@ -57,6 +57,7 @@ async function runApp() {
   currentLibraryPath = state.libraryPath;
   state.appVersion = app.getVersion();
   state.library = new Library(state.libraryPath);
+  state.library.enableListCache();
 
   if (smoke) {
     // 스모크는 실제 사용자 폴더·세션을 건드리지 않도록 userData 도 임시 위치로 옮긴다.
@@ -96,12 +97,25 @@ async function runApp() {
       const deep = await isolatedExtractor.posting('<div>'.repeat(5000), {}).then(() => 'ok', (e) => e.code);
       res.checks.push(['추출 worker 동작·깊은 HTML 거부', Boolean(wk) && wk.text.includes('워커 확인') && deep === 'EXTRACT_TOO_DEEP']);
       realtime = rt;
+      // 개발용: SMOKE_SHOT_DIR 이 있으면 주요 화면을 PNG 로 남긴다(창은 띄우지 않은 채 그린다).
+      if (process.env.SMOKE_SHOT_DIR) {
+        win.setContentSize(1372, 860);
+        for (const r of ['dashboard', 'postings']) {
+          await win.webContents.executeJavaScript(`(async () => { location.hash = '#/${r}'; const c = document.getElementById('content');
+            for (let i = 0; i < 300 && !(c.dataset.route === '#/${r}' && c.dataset.state === 'ready'); i++) await new Promise((x) => setTimeout(x, 30));
+            c.scrollTop = 0; await new Promise((x) => setTimeout(x, 300)); return { hash: location.hash, route: c.dataset.route, state: c.dataset.state }; })()`).then((x) => console.log('SMOKE SHOT', JSON.stringify(x)));
+          win.webContents.invalidate();
+          await new Promise((x) => setTimeout(x, 800));
+          fs.writeFileSync(path.join(process.env.SMOKE_SHOT_DIR, `${r}.png`), (await win.webContents.capturePage()).toPNG());
+        }
+      }
       const bad = res.routes.filter((r) => r.state !== 'ready' || !r.title);
       const failedChecks = res.checks.filter(([, ok]) => !ok).map(([n]) => n);
       const libOk = fs.existsSync(path.join(state.libraryPath, 'library.json'));
       const ok = res.menuCount === 8 && bad.length === 0 && failedChecks.length === 0 && consoleErrors.length === 0 && libOk && readyInfo.moduleLoaded === true;
+      console.log(`SMOKE ROUTES ${res.routes.map((r) => `${r.hash}=${r.ms}ms`).join(' ')}`);
       if (ok) {
-        console.log(`SMOKE OK library=${state.libraryPath} menus=${res.menuCount} routes=${res.routes.length} checks=${res.checks.length} realtimeMs=${realtime?.latencyMs} consoleErrors=0 moduleLoaded=true url=${win.webContents.getURL()}`);
+        console.log(`SMOKE OK library=${state.libraryPath} menus=${res.menuCount} routes=${res.routes.length} checks=${res.checks.length} realtimeMs=${realtime?.latencyMs} slowestRoute=${(() => { const r = [...res.routes].sort((x, y) => (y.ms ?? 0) - (x.ms ?? 0))[0]; return r ? `${r.hash}:${r.ms}ms` : '-'; })()} consoleErrors=0 moduleLoaded=true url=${win.webContents.getURL()}`);
         finish(0);
       } else {
         console.log(`SMOKE FAIL menus=${res.menuCount} badRoutes=${JSON.stringify(bad)} failedChecks=${JSON.stringify(failedChecks)} consoleErrors=${JSON.stringify(consoleErrors)} libraryJson=${libOk}`);
@@ -166,7 +180,10 @@ async function runApp() {
   // 다른 프로세스(MCP 등)가 라이브러리 파일을 바꾸면 화면에 알린다.
   const watcher = createWatcher({
     root: state.libraryPath,
-    onChange: (kinds) => { if (win && !win.isDestroyed()) win.webContents.send('library:changed', { kinds }); },
+    onChange: (kinds) => {
+      state.library?.invalidate?.();
+      if (win && !win.isDestroyed()) win.webContents.send('library:changed', { kinds });
+    },
     onError: (e) => console.error('[watch]', e?.message ?? e),
   });
   app.on('will-quit', () => watcher.close());
@@ -194,5 +211,5 @@ async function runApp() {
   });
   await win.loadURL(sec.INDEX_URL());
 
-  if (smoke) setTimeout(() => { console.log('SMOKE FAIL timeout'); finish(1); }, 60000).unref();
+  if (smoke) setTimeout(() => { console.log('SMOKE FAIL timeout'); finish(1); }, Number(process.env.SMOKE_TIMEOUT_MS) || 60000).unref();
 }

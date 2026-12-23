@@ -59,12 +59,23 @@ const DOCUMENT_UPDATE_KEYS = ['title', 'tags'];
 const USER_ORIGIN = { origin: 'user', aiAgent: null, draft: false, adoptedAt: null };
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
+// 라이브러리 파일을 바꾸지 않는 요청. 이 밖의 요청 뒤에는 목록 기억(Library.invalidate)을 비운다.
+const READ_ONLY_CHANNELS = new Set([
+  'library:info', 'entity:list', 'entity:get', 'drafts:list', 'drafts:summary', 'activity:recent', 'settings:get', 'app:ready',
+  'notion:status', 'mcp:snippets',
+]);
+
 export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, collector, pickFile, pickFolder, clipboard, appInfo, notion }) {
   const secure = (channel, fn) => {
-    ipcMain.handle(channel, (event, ...args) => {
+    ipcMain.handle(channel, async (event, ...args) => {
       const url = event.senderFrame?.url ?? '';
       if (!isAppUrl(url)) return { ok: false, error: { code: 'FORBIDDEN', message: '허용되지 않은 요청입니다.' } };
-      return toResult(fn)(...args);
+      try {
+        return await toResult(fn)(...args);
+      } finally {
+        // 읽기만 하는 요청이 아니면 목록 기억을 비운다(Library 를 거치지 않고 파일을 쓰는 기능도 있어서).
+        if (!READ_ONLY_CHANNELS.has(channel)) getState().library?.invalidate?.();
+      }
     });
   };
 

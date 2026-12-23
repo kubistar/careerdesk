@@ -57,6 +57,28 @@ export class Library {
     if (typeof root !== 'string' || !root) throw new Error('라이브러리 경로가 필요합니다.');
     this.root = path.resolve(root);
     this._now = now;
+    // 읽은 파일 캐시: 파일 경로 → {key(수정 시각·크기), rec}. 파일이 바뀌면 key 가 달라져 다시 읽는다.
+    // 다른 프로세스(MCP·사용자)가 고친 파일도 stat 으로 알아챈다. 돌려줄 때는 복사본을 준다.
+    this._cache = new Map();
+    this._listCache = null; // enableListCache() 를 부른 곳(앱 main)에서만 쓴다
+  }
+
+  /**
+   * 종류별 목록을 기억해 두고 다시 쓴다(앱 main 전용). 이 객체로 쓰면 바로 비우고, 다른 프로세스가 고친 것은
+   * 폴더 감시(invalidate)로 비운다. 감시가 놓친 변경도 ttlMs 가 지나면 다시 읽는다.
+   */
+  enableListCache({ ttlMs = 20_000, now = () => Date.now() } = {}) {
+    this._listCache = new Map();
+    this._listTtl = ttlMs;
+    this._listNow = now;
+  }
+
+  /** 목록 기억을 비운다. kinds 가 없으면 전부. */
+  invalidate(kinds) {
+    this._listGen = (this._listGen ?? 0) + 1;
+    if (!this._listCache) return;
+    if (!Array.isArray(kinds)) this._listCache.clear();
+    else for (const k of kinds) this._listCache.delete(k);
   }
 
   get tmpDir() { return path.join(this.root, '.tmp'); }
@@ -142,15 +164,22 @@ export class Library {
   }
 
   async _read(kind, file) {
-    let raw;
+    let raw; let key;
     try {
+      const st = await fsp.stat(file, { bigint: true });
+      key = `${st.mtimeNs}:${st.ctimeNs}:${st.size}`;
+      const hit = this._cache.get(file);
+      if (hit && hit.key === key && hit.rec.kind === kind) return structuredClone(hit.rec);
       raw = await fsp.readFile(file, 'utf8');
     } catch (e) {
-      if (e.code === 'ENOENT') throw new NotFoundError();
+      if (e.code === 'ENOENT') { this._cache.delete(file); throw new NotFoundError(); }
       throw e;
     }
     const { data, body } = fm.parse(raw);
-    return { id: data.id, kind, data, body, contentHash: sha256(raw), path: file };
+    const rec = { id: data.id, kind, data, body, contentHash: sha256(raw), path: file };
+    if (this._cache.size > 50_000) this._cache.clear();
+    this._cache.set(file, { key, rec });
+    return structuredClone(rec);
   }
 
   async get(id, { parentId } = {}) {
@@ -164,6 +193,20 @@ export class Library {
   async list(kind, { onError } = {}) {
     const l = LAYOUT[kind];
     if (!l) throw new Error(`지원하지 않는 종류입니다: ${kind}`);
+    // 오류를 알려 달라는 호출(onError)은 매번 폴더를 읽는다.
+    if (this._listCache && !onError) {
+      const hit = this._listCache.get(kind);
+      if (hit && this._listNow() - hit.at < this._listTtl) return structuredClone(hit.items);
+      const gen = this._listGen ?? 0;
+      const items = await this._listFromDisk(kind, l);
+      // 읽는 사이 무언가 썼다면(gen 이 바뀜) 기억하지 않는다.
+      if ((this._listGen ?? 0) === gen) this._listCache.set(kind, { at: this._listNow(), items: structuredClone(items) });
+      return items;
+    }
+    return this._listFromDisk(kind, l, onError);
+  }
+
+  async _listFromDisk(kind, l, onError) {
     const top = this.kindDir(kind);
     let names;
     try {
@@ -186,22 +229,35 @@ export class Library {
         files.push([path.join(top, n), n.slice(0, -3)]);
       }
     }
-    const out = [];
-    for (const [f, expectedId] of files) {
-      try {
-        const rec = await this._read(kind, f);
-        // 파일 안의 id 가 파일(폴더) 이름과 다르면 믿지 않는다(다른 항목을 흉내 내는 파일).
-        if (rec.id !== expectedId) {
-          const err = new Error('파일 안의 id가 파일 이름과 다릅니다.');
-          err.code = 'ID_MISMATCH';
-          onError?.({ path: f, error: err });
-          continue;
+    // 여러 파일을 동시에 읽되(한 번에 최대 32개) 결과 순서는 폴더 순서 그대로 둔다.
+    const slots = new Array(files.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const i = next++;
+        const [f, expectedId] = files[i];
+        try {
+          const rec = await this._read(kind, f);
+          // 파일 안의 id 가 파일(폴더) 이름과 다르면 믿지 않는다(다른 항목을 흉내 내는 파일).
+          if (rec.id !== expectedId) {
+            const err = new Error('파일 안의 id가 파일 이름과 다릅니다.');
+            err.code = 'ID_MISMATCH';
+            slots[i] = { error: err, path: f };
+            continue;
+          }
+          slots[i] = { rec };
+        } catch (e) {
+          if (e.code === 'NOT_FOUND') continue;
+          slots[i] = { error: e, path: f };
         }
-        out.push(rec);
-      } catch (e) {
-        if (e.code === 'NOT_FOUND') continue;
-        onError?.({ path: f, error: e });
       }
+    };
+    await Promise.all(Array.from({ length: Math.min(32, files.length) }, worker));
+    const out = [];
+    for (const s of slots) {
+      if (!s) continue;
+      if (s.rec) out.push(s.rec);
+      else onError?.({ path: s.path, error: s.error });
     }
     return out;
   }
@@ -228,6 +284,7 @@ export class Library {
       }
     }
     await atomicWrite(file, fm.stringify(ordered, body), { tmpDir: this.tmpDir });
+    this.invalidate();
     return this._read(kind, file);
   }
 
@@ -249,6 +306,7 @@ export class Library {
       const errors = validate(kind, data);
       if (errors.length) throw new ValidationError(errors);
       await atomicWrite(file, fm.stringify(data, body === undefined ? cur.body : body), { tmpDir: this.tmpDir });
+      this.invalidate();
       return this._read(kind, file);
     });
   }
@@ -257,7 +315,8 @@ export class Library {
   async trash(id) {
     const { kind, file } = await this._locate(id);
     await this._read(kind, file); // 존재 확인
-    const dest = await moveToTrash(this.root, this._unitFor(kind, file), this._now());
+    let dest;
+    try { dest = await moveToTrash(this.root, this._unitFor(kind, file), this._now()); } finally { this.invalidate(); }
     if (kind === 'companyPage') {
       // 홈페이지 원문(.source.html.txt)도 함께 옮긴다.
       const src = file.replace(/\.md$/, '.source.html.txt');

@@ -176,7 +176,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); font-size: 14px; li
 .bar-fill { background: var(--accent); height: 100%; border-radius: 6px; }
 .dday { font-weight: 700; font-variant-numeric: tabular-nums; }
 .dday-soon { color: var(--danger); }
-.dash-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.dash-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
 .dash-grid .card + .card { margin-top: 0; }
 @media (max-width: 1100px) { .docs-layout, .dash-grid, .star-grid { grid-template-columns: 1fr; } }
 
@@ -200,3 +200,29 @@ html, body { margin: 0; height: 100%; background: var(--bg); font-size: 14px; li
 .pre.code { background: #f6f7f9; padding: 10px 12px; border-radius: 8px; font-family: Consolas, 'Courier New', monospace; font-size: 12px; overflow-x: auto; white-space: pre; }
 .stack-tight { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .row.between { justify-content: space-between; align-items: center; }
+
+/* ---- 가독성: 한국어는 글자 단위가 아니라 어절 단위로 줄을 바꾼다. 표의 짧은 칸·뱃지는 한 줄로. */
+body { word-break: keep-all; overflow-wrap: break-word; }
+.badge, .nowrap, .table th { white-space: nowrap; }
+.table td.nowrap { white-space: nowrap; }
+.table td.title-cell { min-width: 220px; }
+.table td.muted-cell { color: var(--muted); }
+.status-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; background: #eef0f4; color: #475467; }
+.status-badge.s-interested { background: #f2f4f7; color: #475467; }
+.status-badge.s-preparing { background: #fff6e0; color: #93600a; }
+.status-badge.s-submitted { background: #eaf0ff; color: #2f4fbf; }
+.status-badge.s-progress { background: #e8f7ee; color: #1b7a43; }
+.status-badge.s-passed { background: #dcfae6; color: #067647; font-weight: 600; }
+.status-badge.s-failed { background: #fdecec; color: #b42318; }
+.status-badge.s-closed { background: #f2f4f7; color: #98a2b3; }
+.list-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 4px 0; color: var(--muted); font-size: 12px; }
+
+/* ---- 화면 이동 중 표시: 0.15초 넘게 걸리면 위쪽 막대와 흐려진 이전 화면으로 "불러오는 중"을 알린다. */
+.content[data-state="loading"] > * { opacity: .5; transition: opacity .1s ease .15s; pointer-events: none; }
+.content[data-state="loading"]::before {
+  content: ''; position: fixed; top: 0; left: 224px; right: 0; height: 3px; z-index: 60;
+  background: linear-gradient(90deg, transparent 0, var(--accent) 40%, transparent 80%); background-size: 50% 100%; background-repeat: no-repeat;
+  opacity: 0; animation: route-loading-fade .01s linear .15s forwards, route-loading-move 1s linear infinite;
+}
+@keyframes route-loading-fade { to { opacity: 1; } }
+@keyframes route-loading-move { from { background-position: -50% 0; } to { background-position: 150% 0; } }

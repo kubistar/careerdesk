@@ -48,15 +48,16 @@ export function smokeScript(ids) {
     };
     const content = () => document.getElementById('content');
     async function visit(hash) {
+      const t0 = performance.now();
       location.hash = hash;
-      for (let i = 0; i < 100; i++) {
+      for (let i = 0; i < 400; i++) {
         const c = content();
         if (c && c.dataset.route === hash && (c.dataset.state === 'ready' || c.dataset.state === 'error')) break;
         await wait(30);
       }
       const c = content();
       const title = document.querySelector('.page-title');
-      results.routes.push({ hash, state: c ? c.dataset.state : 'none', title: title ? title.textContent : '' });
+      results.routes.push({ hash, state: c ? c.dataset.state : 'none', title: title ? title.textContent : '', ms: Math.round(performance.now() - t0) });
     }
     const hashes = [...document.querySelectorAll('.nav-item')].map((a) => a.getAttribute('data-route'));
     results.menuCount = hashes.length;

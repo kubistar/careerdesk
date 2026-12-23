@@ -6,7 +6,9 @@ import {
 } from '../ui/components.js';
 import { api } from '../api.js';
 import { isId } from '../ui/ids.js';
-import { LEVEL_LABELS, RELATION_LABELS, DEADLINE_TYPE_LABELS, deadlineText, isClosed } from '../ui/format.js';
+import {
+  LEVEL_LABELS, RELATION_LABELS, DEADLINE_TYPE_LABELS, deadlineText, isClosed, applicationStatus, latestApplicationByPosting, STATUS_FILTERS,
+} from '../ui/format.js';
 
 export const POSTING_TABS = [
   { id: 'list', label: '공고 목록', href: '#/postings' },
@@ -21,49 +23,90 @@ export async function render(ctx) {
 }
 
 // 목록 필터는 화면을 오가도 유지한다.
-const filters = { role: '', year: '', level: '', relation: '', company: '', closed: '', query: '' };
+const filters = { role: '', year: '', level: '', relation: '', company: '', closed: '', status: '', sort: 'recent', query: '' };
+const PAGE_SIZE = 100;
+const smallButton = (label, opts) => { const b = button(label, opts); b.classList.add('btn-small'); return b; };
+const SORTS = [['recent', '최근 추가순'], ['deadline', '마감 임박순'], ['company', '회사 이름순']];
+
+// 마감 임박순: 마감일이 남은 공고(가까운 순) → 상시·날짜 없음 → 마감 지난 공고(최근 마감 순)
+function deadlineRank(p, today) {
+  const d = p.data;
+  const t = d.deadline ? Date.parse(d.deadline) : NaN;
+  if (Number.isNaN(t)) return [1, 0];
+  return d.deadline >= today ? [0, t] : [2, -t];
+}
 
 async function renderList(ctx) {
-  const [postings, roles, companies] = await Promise.all([api.list('posting'), api.list('role'), api.list('company')]);
+  const [postings, roles, companies, apps] = await Promise.all([api.list('posting'), api.list('role'), api.list('company'), api.list('application')]);
   const roleName = new Map(roles.map((r) => [r.id, r.data.name]));
   const companyName = new Map(companies.map((c) => [c.id, c.data.name]));
+  const appOf = latestApplicationByPosting(apps);
+  const statusOf = new Map(postings.map((p) => [p.id, applicationStatus(appOf.get(p.id))]));
   const years = [...new Set(postings.map((p) => p.data.year))].sort((a, b) => b - a);
+  const today = new Date().toISOString().slice(0, 10);
+  const nameOf = (p) => companyName.get(p.data.companyId) ?? p.data.companyName ?? '';
 
   const listBox = h('div');
   const opt = (v, l) => [v, l];
   const f = {
     query: textInput(filters.query, { placeholder: '제목·회사 검색' }),
+    status: select([opt('', '상태 전체'), ...STATUS_FILTERS], filters.status),
+    closed: select([opt('', '마감 여부 전체'), ['open', '진행 중'], ['closed', '마감됨']], filters.closed),
+    sort: select(SORTS, filters.sort),
     role: select([opt('', '직무 전체'), ...roles.map((r) => opt(r.id, r.data.name))], filters.role),
     year: select([opt('', '연도 전체'), ...years.map((y) => opt(String(y), `${y}년`))], filters.year),
     level: select([opt('', '연차 전체'), ...Object.entries(LEVEL_LABELS)], filters.level),
     relation: select([opt('', '구분 전체'), ['target', '지원 대상'], ['competitor', '경쟁사'], ['reference', '참고']], filters.relation),
     company: select([opt('', '회사 전체'), ...companies.map((c) => opt(c.id, c.data.name))], filters.company),
-    closed: select([opt('', '마감 여부 전체'), ['open', '진행 중'], ['closed', '마감됨']], filters.closed),
   };
+  f.query.dataset.role = 'posting-search';
+  f.status.dataset.role = 'posting-status-filter';
+  f.sort.dataset.role = 'posting-sort';
+  let shown = PAGE_SIZE;
   const redraw = () => {
     for (const k of Object.keys(f)) filters[k] = f[k].value;
     const q = filters.query.trim().toLowerCase();
     const rows = postings
-      .filter((p) => !q || `${p.data.title} ${p.data.companyName}`.toLowerCase().includes(q))
+      .filter((p) => !q || `${p.data.title} ${nameOf(p)}`.toLowerCase().includes(q))
+      .filter((p) => !filters.status || statusOf.get(p.id).key === filters.status)
       .filter((p) => !filters.role || p.data.roleId === filters.role)
       .filter((p) => !filters.year || String(p.data.year) === filters.year)
       .filter((p) => !filters.level || p.data.level === filters.level)
       .filter((p) => !filters.relation || p.data.relation === filters.relation)
       .filter((p) => !filters.company || p.data.companyId === filters.company)
-      .filter((p) => !filters.closed || (filters.closed === 'closed') === isClosed(p.data))
-      .sort((a, b) => (b.data.createdAt > a.data.createdAt ? 1 : -1));
-    listBox.replaceChildren(rows.length === 0
-      ? emptyState(postings.length ? '조건에 맞는 공고가 없습니다.' : '저장한 공고가 없습니다.', postings.length ? '필터를 바꿔 보세요.' : '"공고 추가"로 URL을 불러오거나 내용을 붙여넣어 저장하세요.')
-      : table(['제목', '회사', '직무', '연도', '연차', '구분', '마감'], rows.map((p) => h('tr', { class: 'clickable', onclick: () => ctx.navigate(`#/postings/${p.id}`) },
-        h('td', null, h('a', { href: `#/postings/${p.id}` }, p.data.title || '(제목 없음)')),
-        h('td', null, companyName.get(p.data.companyId) ?? p.data.companyName ?? '-'),
-        h('td', null, roleName.get(p.data.roleId) ?? '-'),
-        h('td', null, `${p.data.year ?? '-'}`),
-        h('td', null, LEVEL_LABELS[p.data.level] ?? '-'),
-        h('td', null, badge(RELATION_LABELS[p.data.relation] ?? '-', p.data.relation === 'competitor' ? 'accent' : 'neutral')),
-        h('td', null, isClosed(p.data) ? badge('마감됨') : deadlineText(p.data))))));
+      .filter((p) => !filters.closed || (filters.closed === 'closed') === isClosed(p.data));
+    if (filters.sort === 'deadline') {
+      const rank = new Map(rows.map((p) => [p.id, deadlineRank(p, today)]));
+      rows.sort((a, b) => { const x = rank.get(a.id); const y = rank.get(b.id); return x[0] - y[0] || x[1] - y[1]; });
+    } else if (filters.sort === 'company') {
+      rows.sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko') || String(a.data.title).localeCompare(String(b.data.title), 'ko'));
+    } else {
+      rows.sort((a, b) => (b.data.createdAt > a.data.createdAt ? 1 : b.data.createdAt < a.data.createdAt ? -1 : 0));
+    }
+    if (rows.length === 0) {
+      listBox.replaceChildren(emptyState(postings.length ? '조건에 맞는 공고가 없습니다.' : '저장한 공고가 없습니다.', postings.length ? '필터를 바꿔 보세요.' : '"공고 추가"로 URL을 불러오거나 내용을 붙여넣어 저장하세요.'));
+      return;
+    }
+    const page = rows.slice(0, shown);
+    const more = rows.length - page.length;
+    listBox.replaceChildren(
+      table(['제목', '회사', '상태', '마감', '직무', '연차', '구분'], page.map((p) => {
+        const st = statusOf.get(p.id);
+        return h('tr', { class: 'clickable', dataset: { postingId: p.id }, onclick: () => ctx.navigate(`#/postings/${p.id}`) },
+          h('td', { class: 'title-cell' }, h('a', { href: `#/postings/${p.id}` }, p.data.title || '(제목 없음)')),
+          h('td', null, nameOf(p) || '-'),
+          h('td', { class: 'nowrap' }, st.key === 'none' ? h('span', { class: 'muted' }, '-') : h('span', { class: `status-badge s-${st.key}` }, st.label)),
+          h('td', { class: 'nowrap' }, isClosed(p.data) ? badge('마감됨') : deadlineText(p.data)),
+          h('td', { class: 'nowrap muted-cell' }, roleName.get(p.data.roleId) ?? '-'),
+          h('td', { class: 'nowrap muted-cell' }, LEVEL_LABELS[p.data.level] ?? '-'),
+          h('td', { class: 'nowrap' }, badge(RELATION_LABELS[p.data.relation] ?? '-', p.data.relation === 'competitor' ? 'accent' : 'neutral')));
+      })),
+      h('div', { class: 'list-foot' },
+        h('span', { dataset: { role: 'posting-count' } }, `${rows.length}개 중 ${page.length}개 표시`),
+        more > 0 ? smallButton(`${Math.min(PAGE_SIZE, more)}개 더 보기`, { action: 'posting-more', onClick: () => { shown += PAGE_SIZE; redraw(); } }) : null));
   };
-  for (const el of Object.values(f)) el.addEventListener(el === f.query ? 'input' : 'change', redraw);
+  const onFilter = () => { shown = PAGE_SIZE; redraw(); };
+  for (const el of Object.values(f)) el.addEventListener(el === f.query ? 'input' : 'change', onFilter);
   redraw();
 
   const node = h('div', null,

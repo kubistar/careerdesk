@@ -128,3 +128,34 @@ export const AI_VISIBILITY_LABELS = {
   company: '기업 (홈페이지 자료·기업분석 포함)', role: '직무', posting: '공고 (분석 초안 포함)', experience: '경험',
   interviewQuestion: '면접 질문', document: '서류 (이력서·자소서)', application: '지원 현황', inbox: '추천함',
 };
+
+// ---------------------------------------------------------------- 지원 상태(공고 목록·대시보드 공용)
+/** 지원 기록 하나 → 화면에 보일 상태 {key, label}. key 는 필터·색 구분용. 지원 기록이 없으면 'none'. */
+export function applicationStatus(app) {
+  if (!app) return { key: 'none', label: '-' };
+  const d = app.data ?? app;
+  if (d.result === 'failed') return { key: 'failed', label: '불합격' };
+  if (d.result === 'withdrawn') return { key: 'closed', label: '마감·포기' };
+  if (d.result === 'passed') return { key: 'passed', label: '합격' };
+  if (d.stage === 'interested') return { key: 'interested', label: '관심' };
+  if (d.stage === 'preparing') return { key: 'preparing', label: '지원 예정' };
+  if (d.stage === 'submitted') return { key: 'submitted', label: '서류 제출' };
+  return { key: 'progress', label: STAGE_LABELS[d.stage] ?? '진행 중' };
+}
+export const STATUS_FILTERS = [
+  ['interested', '관심'], ['preparing', '지원 예정'], ['submitted', '서류 제출'], ['progress', '서류 합격 이후'],
+  ['passed', '합격'], ['failed', '불합격'], ['closed', '마감·포기'], ['none', '지원 기록 없음'],
+];
+
+/** 공고별로 가장 최근에 고친 지원 기록. */
+export function latestApplicationByPosting(apps) {
+  const m = new Map();
+  for (const a of apps) {
+    const k = a.data.postingId;
+    if (!k) continue;
+    const cur = m.get(k);
+    if (!cur || String(a.data.updatedAt ?? '') > String(cur.data.updatedAt ?? '')) m.set(k, a);
+  }
+  return m;
+}
+

@@ -1,7 +1,7 @@
 {
   "name": "careerdesk",
   "productName": "CareerDesk",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "취준생용 데스크톱 앱: 공고·기업분석·경험·면접·서류를 내 컴퓨터 폴더에 모아 관리합니다.",
   "type": "module",
   "main": "src/main/main.js",

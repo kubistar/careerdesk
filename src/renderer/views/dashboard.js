@@ -2,7 +2,9 @@
 import { h } from '../ui/dom.js';
 import { card, emptyState, badge, table } from '../ui/components.js';
 import { api } from '../api.js';
-import { KIND_LABELS, STAGE_LABELS, QUESTION_LABELS, formatDateTime, activityText } from '../ui/format.js';
+import {
+  KIND_LABELS, STAGE_LABELS, QUESTION_LABELS, formatDateTime, activityText, applicationStatus, latestApplicationByPosting,
+} from '../ui/format.js';
 import { upcomingDeadlines, stageCounts, answersWithoutEvidence, recentActivity } from '../ui/dashboardData.js';
 
 export async function render(ctx) {
@@ -12,6 +14,7 @@ export async function render(ctx) {
   const { company: companies, posting: postings, application: applications, companyAnswer: answers } = byKind;
 
   const deadlines = upcomingDeadlines({ applications, postings, limit: 8 });
+  const appOf = latestApplicationByPosting(applications);
   const counts = stageCounts(applications);
   const maxCount = Math.max(1, ...counts.stages.map((s) => s.count));
   const noEvidence = answersWithoutEvidence(answers, companies);
@@ -21,11 +24,14 @@ export async function render(ctx) {
     h('div', { class: 'stat-num' }, String(n)), h('div', { class: 'stat-label' }, KIND_LABELS[k] ?? k))));
 
   const deadlineCard = card('다가오는 마감', deadlines.length
-    ? table(['남은 날', '공고', '회사', '구분'], deadlines.map((d) => h('tr', { class: 'clickable', dataset: { deadline: d.deadline }, onclick: () => ctx.navigate(d.kind === 'application' ? '#/documents/applications' : `#/postings/${d.postingId}`) },
-      h('td', null, h('span', { class: `dday${d.days <= 3 ? ' dday-soon' : ''}` }, d.label), h('div', { class: 'muted' }, d.deadline)),
-      h('td', null, h('a', { href: `#/postings/${d.postingId}`, onclick: (e) => e.stopPropagation() }, d.title)),
-      h('td', null, d.company || '-'),
-      h('td', null, badge(d.kind === 'application' ? '지원 현황' : '공고', d.kind === 'application' ? 'accent' : 'neutral')))))
+    ? table(['남은 날', '공고', '회사', '상태'], deadlines.map((d) => {
+      const st = applicationStatus(appOf.get(d.postingId));
+      return h('tr', { class: 'clickable', dataset: { deadline: d.deadline }, onclick: () => ctx.navigate(d.kind === 'application' ? '#/documents/applications' : `#/postings/${d.postingId}`) },
+        h('td', { class: 'nowrap' }, h('span', { class: `dday${d.days <= 3 ? ' dday-soon' : ''}` }, d.label), h('div', { class: 'muted' }, d.deadline)),
+        h('td', { class: 'title-cell' }, h('a', { href: `#/postings/${d.postingId}`, onclick: (e) => e.stopPropagation() }, d.title)),
+        h('td', null, d.company || '-'),
+        h('td', { class: 'nowrap' }, st.key === 'none' ? badge(d.kind === 'application' ? '지원 현황' : '공고') : h('span', { class: `status-badge s-${st.key}` }, st.label)));
+    }))
     : emptyState('다가오는 마감이 없습니다.', '날짜가 지정된 공고나 마감일이 있는 지원 현황이 여기에 모입니다.'));
 
   const stageCard = card('단계별 지원 수',
