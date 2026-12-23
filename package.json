@@ -9,7 +9,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/",
+    "test": "node --test \"test/**/*.test.js\"",
     "smoke": "electron . --smoke",
     "mcp:dev": "node src/mcp/standalone.js",
     "smoke:mcp": "node scripts/smoke-mcp.js",
