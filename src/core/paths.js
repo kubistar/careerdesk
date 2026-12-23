@@ -5,7 +5,9 @@ import path from 'node:path';
 export const APP_DIR_NAME = 'CareerDesk';
 
 /** 플랫폼별 기본 라이브러리 경로. */
-export function defaultLibraryPath({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
+export function defaultLibraryPath({ platform = process.platform, env = process.env, home } = {}) {
+  // POSIX 에서는 env.HOME 을 따른다(테스트가 가짜 홈을 줄 때 실제 홈을 건드리지 않게, 자식 프로세스의 os.homedir()와도 같게).
+  if (!home) home = (platform !== 'win32' && env.HOME) || os.homedir();
   if (platform === 'win32') {
     const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');
     return path.join(appData, APP_DIR_NAME, 'Library');

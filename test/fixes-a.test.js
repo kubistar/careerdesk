@@ -56,10 +56,11 @@ test('H1: 앱·MCP 가 같은 loadConfig 로 위치를 정한다 (설정 화면�
     const t = new StdioClientTransport({ command: process.execPath, args: [standalone], env, stderr: 'pipe' });
     const c = new Client({ name: 'h1', version: '1' });
     await c.connect(t);
-    const ov = JSON.parse((await c.callTool({ name: 'cd_overview', arguments: {} })).content[0].text);
-    assert.equal(path.resolve(ov.libraryPath), path.resolve(chosen));
-    assert.equal(ov.counts.experience, '비공개 설정됨', '포인터의 공개 범위 설정도 MCP 에 적용된다');
-    await c.close();
+    try {
+      const ov = JSON.parse((await c.callTool({ name: 'cd_overview', arguments: {} })).content[0].text);
+      assert.equal(path.resolve(ov.libraryPath), path.resolve(chosen));
+      assert.equal(ov.counts.experience, '비공개 설정됨', '포인터의 공개 범위 설정도 MCP 에 적용된다');
+    } finally { await c.close(); }
   } finally { await rm(dir); }
 });
 
