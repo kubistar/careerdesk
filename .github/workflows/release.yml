@@ -14,6 +14,7 @@ jobs:
   release:
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 1 # 같은 초안 Release 를 동시에 만들지 않도록 한 대씩
