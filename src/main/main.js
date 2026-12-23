@@ -1,0 +1,189 @@
+// 진입점. --mcp 가 있으면 창 없이 MCP 모드로, 아니면 앱 창을 연다.
+import { app, BrowserWindow, ipcMain, shell, session, dialog, clipboard, protocol } from 'electron';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+
+import { APP_PRIVILEGED_SCHEMES } from './security.js';
+
+const argv = process.argv.slice(1);
+
+// 주의: 최상위 await 로 app.whenReady() 를 기다리면 Electron 이 ESM 진입점 평가가 끝나길 기다리느라 ready 가 영영 오지 않는다.
+// 그래서 여기서는 await 하지 않고 시작만 시킨다.
+let currentLibraryPath = null; // 시작 실패 안내에 보여 줄 라이브러리 위치(알게 된 뒤부터)
+const fatal = (e) => {
+  console.error('[치명적 오류]', e);
+  app.exit(1);
+};
+
+// 앱(창) 모드의 시작 실패: 아무 표시 없이 꺼지지 않고 이유를 보여 준다. --smoke 는 기존처럼 콘솔로만 알리고 끝낸다.
+async function onStartupFailure(e) {
+  if (argv.includes('--smoke')) return fatal(e);
+  try {
+    const { handleStartupFailure } = await import('./startupFailure.js');
+    const { defaultLibraryPath } = await import('../core/paths.js');
+    await handleStartupFailure({ app, dialog, err: e, libraryPath: currentLibraryPath, defaultLibrary: defaultLibraryPath({ env: process.env }), argv });
+  } catch (inner) {
+    console.error('[시작 실패 처리 오류]', inner);
+    app.exit(1);
+  }
+  return undefined;
+}
+
+if (argv.includes('--mcp')) {
+  import('./mcpMode.js').then((m) => m.runMcpMode({ argv, env: process.env })).catch(fatal);
+} else {
+  // app:// 는 ready 전에 동기로 등록해야 한다 (최상위 await 아님).
+  protocol.registerSchemesAsPrivileged(APP_PRIVILEGED_SCHEMES);
+  runApp().catch(onStartupFailure);
+}
+
+async function runApp() {
+  const { loadConfig } = await import('./config.js');
+  const { Library } = await import('../core/store.js');
+  const { createFetcher } = await import('../core/fetcher.js');
+  const { createCollector } = await import('./collect.js');
+  const sec = await import('./security.js');
+  const { registerIpc } = await import('./ipc.js');
+  const { createWatcher } = await import('../core/watch.js');
+
+  // --smoke 는 개발 실행에서만 쓴다(설치본에서는 무시). --library 가 없으면 항상 새 임시 폴더를 쓴다.
+  const smoke = argv.includes('--smoke') && !app.isPackaged;
+  let loadArgv = argv;
+  if (smoke && !argv.some((a) => a === '--library' || a.startsWith('--library='))) {
+    loadArgv = [...argv, '--library', path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'careerdesk-smoke-')), 'Library')];
+  }
+  const state = await loadConfig({ argv: loadArgv, env: smoke ? {} : process.env });
+  currentLibraryPath = state.libraryPath;
+  state.appVersion = app.getVersion();
+  state.library = new Library(state.libraryPath);
+
+  if (smoke) {
+    // 스모크는 실제 사용자 폴더·세션을 건드리지 않도록 userData 도 임시 위치로 옮긴다.
+    app.setPath('userData', path.join(path.dirname(state.libraryPath), 'userData'));
+  } else if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+
+  const fetcher = createFetcher({
+    userAgent: `CareerDesk/${app.getVersion()}`,
+    getSettings: () => ({ minIntervalSec: state.config.crawl.minIntervalSec, blockedHosts: state.config.crawl.blockedHosts }),
+  });
+  const collector = createCollector({ getState: () => state, fetcher });
+
+  let win = null;
+  let readyInfo = null;
+  let loaded = false;
+  let smokeIds = null;
+  const consoleErrors = [];
+  let smokeStarted = false;
+  let realtime = null;
+
+  const finish = (code) => app.exit(code);
+  const maybeFinishSmoke = async () => {
+    if (!smoke || smokeStarted || !loaded || !readyInfo || !win || !smokeIds) return;
+    smokeStarted = true;
+    try {
+      const { smokeScript } = await import('./smoke.js');
+      const res = await win.webContents.executeJavaScript(smokeScript(smokeIds));
+      await new Promise((r) => setTimeout(r, 200)); // 마지막 콘솔 메시지가 도착할 시간
+      const rt = await (await import('./smoke.js')).runRealtimeCheck({ win, libraryPath: state.libraryPath, execPath: process.execPath });
+      res.checks.push(['실시간 반영 1초 이내', rt.ok]);
+      // 추출 worker(worker_threads)가 Electron main 에서 실제로 뜨는지, 깊은 HTML 은 거부하는지
+      const { isolatedExtractor } = await import('../core/extractWorker.js');
+      const wk = await isolatedExtractor.companyPage('<html><head><title>워커</title></head><body><p>안녕하세요 워커 확인</p></body></html>', { url: 'https://a.example/' }).catch(() => null);
+      const deep = await isolatedExtractor.posting('<div>'.repeat(5000), {}).then(() => 'ok', (e) => e.code);
+      res.checks.push(['추출 worker 동작·깊은 HTML 거부', Boolean(wk) && wk.text.includes('워커 확인') && deep === 'EXTRACT_TOO_DEEP']);
+      realtime = rt;
+      const bad = res.routes.filter((r) => r.state !== 'ready' || !r.title);
+      const failedChecks = res.checks.filter(([, ok]) => !ok).map(([n]) => n);
+      const libOk = fs.existsSync(path.join(state.libraryPath, 'library.json'));
+      const ok = res.menuCount === 8 && bad.length === 0 && failedChecks.length === 0 && consoleErrors.length === 0 && libOk && readyInfo.moduleLoaded === true;
+      if (ok) {
+        console.log(`SMOKE OK library=${state.libraryPath} menus=${res.menuCount} routes=${res.routes.length} checks=${res.checks.length} realtimeMs=${realtime?.latencyMs} consoleErrors=0 moduleLoaded=true url=${win.webContents.getURL()}`);
+        finish(0);
+      } else {
+        console.log(`SMOKE FAIL menus=${res.menuCount} badRoutes=${JSON.stringify(bad)} failedChecks=${JSON.stringify(failedChecks)} consoleErrors=${JSON.stringify(consoleErrors)} libraryJson=${libOk}`);
+        finish(1);
+      }
+    } catch (e) {
+      console.log(`SMOKE FAIL ${e.message}`);
+      finish(1);
+    }
+  };
+
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+  app.on('window-all-closed', () => app.quit());
+
+  await app.whenReady();
+  await state.library.init();
+  sec.hardenSession(session.defaultSession);
+  // 렌더러 파일은 app://careerdesk/ 로만 내려 준다 (renderer 폴더 안의 파일만, 경로 탈출 거부).
+  const { readFile } = await import('node:fs/promises');
+  protocol.handle(sec.APP_SCHEME, sec.createAppProtocolHandler({ readFile }));
+
+  if (smoke) {
+    const { seedSmokeData } = await import('./smoke.js');
+    smokeIds = await seedSmokeData({ library: state.library, collector });
+  }
+
+  registerIpc({
+    ipcMain, shell, collector,
+    getState: () => state,
+    isAppUrl: sec.isAppUrl,
+    // 첨부 파일 선택: 파일 경로는 이 대화상자에서만 얻는다 (렌더러가 경로를 보내지 못함).
+    pickFile: async () => {
+      const r = await dialog.showOpenDialog(win, {
+        title: '첨부할 파일 선택', properties: ['openFile'],
+        filters: [{ name: '문서 (pdf, docx, doc, hwp, hwpx, md, txt)', extensions: ['pdf', 'docx', 'doc', 'hwp', 'hwpx', 'md', 'txt'] }],
+      });
+      return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+    },
+    pickFolder: async () => {
+      const r = await dialog.showOpenDialog(win, { title: '라이브러리 폴더 선택', properties: ['openDirectory', 'createDirectory'] });
+      return r.canceled || r.filePaths.length === 0 ? null : r.filePaths[0];
+    },
+    clipboard,
+    appInfo: { execPath: process.execPath, appPath: app.getAppPath(), isPackaged: app.isPackaged, repoRoot: app.isPackaged ? null : app.getAppPath() },
+    onReady: (info) => { readyInfo = info; maybeFinishSmoke(); },
+  });
+
+  // 다른 프로세스(MCP 등)가 라이브러리 파일을 바꾸면 화면에 알린다.
+  const watcher = createWatcher({
+    root: state.libraryPath,
+    onChange: (kinds) => { if (win && !win.isDestroyed()) win.webContents.send('library:changed', { kinds }); },
+    onError: (e) => console.error('[watch]', e?.message ?? e),
+  });
+  app.on('will-quit', () => watcher.close());
+
+  const winOpts = sec.windowOptions();
+  // 스모크 창은 화면에 띄우지 않으므로 배경 스로틀을 꺼서 타이머가 늦어지지 않게 한다.
+  if (smoke) winOpts.webPreferences = { ...winOpts.webPreferences, backgroundThrottling: false };
+  win = new BrowserWindow(winOpts);
+  sec.hardenWindow(win);
+  win.once('ready-to-show', () => { if (!smoke) win.show(); });
+  win.webContents.on('did-finish-load', () => { loaded = true; maybeFinishSmoke(); });
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    console.error(`[load 실패] ${code} ${desc} ${url}`);
+    if (smoke) { console.log(`SMOKE FAIL load ${desc}`); finish(1); }
+  });
+  win.webContents.on('console-message', (e) => {
+    if (!smoke) return;
+    // 렌더러가 보낸 AI 출처 시딩 요청은 main 이 core 로 직접 처리한다 (IPC 로는 만들 수 없다).
+    if (typeof e.message === 'string' && e.message.startsWith('SMOKE_SEED ')) {
+      import('./smoke.js').then((sm) => sm.handleSeedMessage({ message: e.message, library: state.library, win })).catch(() => {});
+      return;
+    }
+    console.error(`[renderer:${e.level}] ${e.message ?? ''}`);
+    if (e.level === 'error') consoleErrors.push(String(e.message ?? '').slice(0, 300));
+  });
+  await win.loadURL(sec.INDEX_URL());
+
+  if (smoke) setTimeout(() => { console.log('SMOKE FAIL timeout'); finish(1); }, 60000).unref();
+}

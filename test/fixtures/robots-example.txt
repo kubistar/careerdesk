@@ -1,0 +1,13 @@
+# 예시 robots.txt
+User-agent: *
+Disallow: /private/
+Disallow: /search
+Allow: /search/public
+Disallow: /*.pdf$
+
+User-agent: CareerDesk
+Disallow: /careerdesk-blocked/
+Allow: /
+
+User-agent: BadBot
+Disallow: /

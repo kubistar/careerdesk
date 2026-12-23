@@ -1,0 +1,34 @@
+{
+  "name": "careerdesk",
+  "productName": "CareerDesk",
+  "version": "0.1.0",
+  "description": "취준생용 데스크톱 앱: 공고·기업분석·경험·면접·서류를 내 컴퓨터 폴더에 모아 관리합니다.",
+  "type": "module",
+  "main": "src/main/main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/",
+    "smoke": "electron . --smoke",
+    "mcp:dev": "node src/mcp/standalone.js",
+    "smoke:mcp": "node scripts/smoke-mcp.js",
+    "dist:win": "electron-builder --win --publish never -c.publish.owner=kubistar -c.publish.repo=careerdesk",
+    "dist:mac": "electron-builder --mac --publish never -c.publish.owner=kubistar -c.publish.repo=careerdesk"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "cheerio": "1.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kubistar/careerdesk.git"
+  },
+  "homepage": "https://github.com/kubistar/careerdesk#readme"
+}

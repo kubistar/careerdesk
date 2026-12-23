@@ -1,0 +1,63 @@
+name: Release
+
+# v* 태그를 올리면 Windows Setup.exe 와 macOS dmg(arm64·x64)를 만들어 GitHub Release "초안"으로 올린다.
+# 초안이므로 사람이 확인하고 직접 게시한다. 서명·공증은 하지 않는다.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # 같은 초안 Release 를 동시에 만들지 않도록 한 대씩
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+          - os: macos-latest
+            script: dist:mac
+    steps:
+      # 액션은 태그가 아니라 커밋 SHA 로 고정한다 (태그는 나중에 다른 커밋으로 옮겨질 수 있다). 올릴 때는 SHA 를 확인하고 태그 주석도 함께 바꾼다.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # 이후 단계의 git 명령에 토큰이 남지 않게 한다
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: 의존성 설치
+        run: npm ci
+      - name: Electron 바이너리 설치 확인
+        run: |
+          node node_modules/electron/install.js
+          npx electron --version
+      - name: 테스트
+        run: npm test
+      - name: 빌드하고 Release 초안에 올리기
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }} # 올리는 이 단계에서만 기본 토큰을 쓴다 (의존성 설치·테스트 단계에는 전달하지 않는다)
+        run: |
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            npx electron-builder --win --publish always
+          else
+            # arm64 러너에서 x64 dmg 도 같이 만든다 (electron-builder.yml 의 mac 대상)
+            npx electron-builder --mac --publish always
+          fi
+      - name: sha256 출력 (Homebrew cask 갱신용)
+        shell: bash
+        run: |
+          cd dist
+          for f in *.exe *.dmg; do
+            [ -f "$f" ] || continue
+            if command -v sha256sum >/dev/null 2>&1; then s=$(sha256sum "$f" | cut -d' ' -f1); else s=$(shasum -a 256 "$f" | cut -d' ' -f1); fi
+            echo "$s  $f"
+            echo "$s  $f" >> "$GITHUB_STEP_SUMMARY"
+          done
