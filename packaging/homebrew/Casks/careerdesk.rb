@@ -4,9 +4,9 @@
 cask "careerdesk" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.1.0"
-  sha256 arm:   "921a31ae0bdd53239fc6d6d454fafb2679ef83952454802cd7571f68ca2fa462",
-         intel: "ccc14cdb51ab9737f68580f5d804dc1a5e60ab9bb25e6c36c2a461b86b95d626"
+  version "0.2.0"
+  sha256 arm:   "aac68a6b9ca294818fce25a19518ce88c42f66857ced2093ea6bb9a8e95b2b1f",
+         intel: "3b7fe19c98606a6edae83394ef54454962bd501a720ff318cd17989275d9a1d1"
 
   url "https://github.com/kubistar/careerdesk/releases/download/v#{version}/CareerDesk-#{version}-#{arch}.dmg"
   name "CareerDesk"
