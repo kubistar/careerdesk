@@ -55,7 +55,7 @@ export async function notionCard(ctx) {
     const guide = h('ol', { class: 'list-plain', dataset: { role: 'notion-guide' } },
       h('li', null, '노션 notion.so/profile/integrations 에서 "내부 통합"을 만듭니다.'),
       h('li', null, '만든 통합의 "내부 통합 시크릿"을 복사해 아래에 붙여 넣고 저장합니다.'),
-      h('li', null, '노션 공고 DB 페이지의 ··· 메뉴 → 연결에서 그 통합을 추가합니다.'));
+      h('li', null, '노션 공고 DB(또는 공고 DB 가 들어 있는 대시보드 페이지)의 오른쪽 위 ··· 메뉴 → 연결에서 그 통합을 추가합니다.'));
 
     // ---- 시크릿
     const tokenInput = h('input', { class: 'input', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: st.tokenSaved ? '저장됨 (바꾸려면 새 시크릿을 붙여 넣으세요)' : 'ntn_… 또는 secret_…', dataset: { role: 'notion-token' } });
@@ -84,7 +84,7 @@ export async function notionCard(ctx) {
       h('td', null, r.label), h('td', null, r.name || '(비워 둠)'), h('td', { class: 'muted' }, r.type ?? '-'),
       h('td', null, r.ok ? badge('맞음', 'accent') : badge('확인 필요'), r.note ? h('div', { class: 'muted' }, r.note) : null))));
     const connectRow = h('div', { class: 'stack-tight' },
-      field('노션 공고 DB 주소', urlInput, 'DB 페이지의 주소를 그대로 붙여 넣으세요.'),
+      field('노션 공고 DB 주소', urlInput, '공고 DB 주소나, 공고 DB 가 들어 있는 페이지 주소를 그대로 붙여 넣으세요.'),
       connectOut,
       h('div', { class: 'row' }, button('연결 확인', { action: 'notion-connect', onClick: async () => {
         connectOut.replaceChildren();

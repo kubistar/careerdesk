@@ -119,30 +119,106 @@ export function createNotionService({
     return status();
   }
 
+  const isMissing = (e) => e instanceof NotionError && (e.status === 404 || e.status === 400);
+  const plainTitle = (t) => (Array.isArray(t) ? t.map((x) => x?.plain_text ?? '').join('') : '');
+
+  function fromDatabase(db, warnings) {
+    const list = Array.isArray(db.data_sources) ? db.data_sources.filter((d) => typeof d?.id === 'string') : [];
+    if (!list.length) throw new UserError('이 DB 에서 데이터 소스를 찾지 못했습니다.');
+    const dataSourceId = validDsId(list[0].id);
+    if (!dataSourceId) throw new UserError('노션이 돌려준 데이터 소스 ID 형식이 올바르지 않습니다.');
+    if (list.length > 1) warnings.push(`이 DB 에는 데이터 소스가 ${list.length}개 있습니다. 첫 번째("${clip(list[0].name, 40)}")를 씁니다.`);
+    return { dataSourceId, title: plainTitle(db.title), sources: list };
+  }
+
+  /** 페이지 안(열·토글·콜아웃 속까지, 하위 페이지는 제외)의 DB 블록 ID 들. 요청 수를 제한한다. */
+  async function databaseBlocksIn(pageId) {
+    const found = [];
+    const seen = new Set();
+    const queue = [{ id: pageId, depth: 0 }];
+    let fetched = 0;
+    while (queue.length && fetched < 40 && found.length < 30) {
+      const { id, depth } = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      fetched++;
+      let children;
+      try { children = await client.listChildren(id); } catch (e) { if (depth > 0 && isMissing(e)) continue; throw e; }
+      for (const b of children) {
+        const bid = validDsId(b?.id);
+        if (!bid) continue;
+        if (b.type === 'child_database') { if (!found.includes(bid)) found.push(bid); continue; }
+        if (b.type === 'child_page') continue;
+        if (b.has_children === true && depth < 3) queue.push({ id: bid, depth: depth + 1 });
+      }
+    }
+    return found;
+  }
+
+  /** 페이지 안 DB 들 중 매핑과 가장 잘 맞는 데이터 소스를 고른다. */
+  async function findInPage(pageId, warnings) {
+    const blocks = await databaseBlocksIn(pageId);
+    if (!blocks.length) throw new UserError('이 페이지 안에서 노션 DB 를 찾지 못했습니다. 공고 DB 를 열었을 때의 주소를 넣으세요.', 'NO_DATABASE');
+    const mapping = cfg().mapping;
+    const candidates = new Map(); // dsId -> {score, titleOk, title, ds}
+    for (const bid of blocks.slice(0, 15)) {
+      let db;
+      try { db = await client.retrieveDatabase(bid); } catch (e) { if (isMissing(e) || e?.status === 403) continue; throw e; }
+      const list = Array.isArray(db.data_sources) ? db.data_sources : [];
+      for (const src of list.slice(0, 3)) {
+        const dsId = validDsId(src?.id);
+        if (!dsId || candidates.has(dsId)) continue;
+        let ds;
+        try { ds = await client.retrieveDataSource(dsId); } catch (e) { if (isMissing(e) || e?.status === 403) continue; throw e; }
+        if (ds?.id !== undefined && validDsId(ds.id) !== dsId) continue;
+        const { report } = schemaInfo(ds, mapping);
+        const titleOk = Boolean(report.find((r) => r.field === 'title')?.ok);
+        candidates.set(dsId, { score: report.filter((r) => r.ok).length, titleOk, title: plainTitle(db.title) || plainTitle(ds.title), ds });
+      }
+    }
+    const ranked = [...candidates.entries()].filter(([, c]) => c.titleOk).sort((a, b) => b[1].score - a[1].score);
+    if (!ranked.length || ranked[0][1].score < 3) {
+      const names = [...candidates.values()].map((c) => `"${clip(c.title || '제목 없음', 30)}"`).join(', ');
+      throw new UserError(`이 페이지 안 DB(${names || '읽을 수 있는 DB 없음'}) 중 공고 DB 로 보이는 것이 없습니다. 공고 DB 를 열었을 때의 주소를 넣으세요.`, 'NO_DATABASE');
+    }
+    const [dataSourceId, best] = ranked[0];
+    if (ranked.length > 1 && ranked[1][1].score === best.score) warnings.push(`페이지 안에 비슷한 DB 가 여러 개 있어 "${clip(best.title, 40)}"를 골랐습니다. 다르면 공고 DB 주소를 직접 넣으세요.`);
+    warnings.push(`페이지 주소를 받아 그 안의 "${clip(best.title || '공고 DB', 40)}"에 연결했습니다.`);
+    return { dataSourceId, title: best.title, ds: best.ds };
+  }
+
+  /** 주소의 ID 를 DB → 데이터 소스 → 페이지(안의 DB 찾기) 순서로 풀어 본다. */
+  async function resolveDataSource(id, warnings) {
+    try {
+      const r = fromDatabase(await client.retrieveDatabase(id), warnings);
+      return { dataSourceId: r.dataSourceId, title: r.title };
+    } catch (e) { if (!isMissing(e)) throw e; }
+    try {
+      const ds = await client.retrieveDataSource(id);
+      const dataSourceId = validDsId(ds.id ?? id);
+      if (!dataSourceId) throw new UserError('노션이 돌려준 데이터 소스 ID 형식이 올바르지 않습니다.');
+      return { dataSourceId, title: '' };
+    } catch (e) { if (!isMissing(e)) throw e; }
+    try {
+      await client.retrievePage(id);
+    } catch (e) {
+      if (!isMissing(e)) throw e;
+      throw new UserError('노션에서 이 주소를 찾지 못했습니다. ① 그 페이지(또는 DB) 오른쪽 위 ··· → 연결에 이 통합을 추가했는지, ② 시크릿이 그 워크스페이스에서 만든 통합 것인지, ③ 주소를 끝까지 복사했는지 확인하세요.', 'NOT_FOUND');
+    }
+    return findInPage(id, warnings);
+  }
+
   /** DB 주소를 받아 데이터 소스를 찾고 이름·행 수·매핑을 확인한다. 성공하면 설정에 저장한다. */
   async function connect(databaseUrl) {
     const id = extractNotionId(databaseUrl);
-    if (!id) throw new UserError('노션 DB 주소에서 ID 를 찾지 못했습니다. 노션 DB 페이지의 주소(notion.so 또는 app.notion.com)를 그대로 붙여 넣으세요.');
+    if (!id) throw new UserError('노션 주소에서 ID 를 찾지 못했습니다. 공고 DB 나 그 DB 가 들어 있는 페이지의 주소(notion.so 또는 app.notion.com)를 그대로 붙여 넣으세요.');
     if (!(await tokens.get())) throw new UserError('먼저 노션 시크릿을 저장하세요.', 'NO_TOKEN');
     return exclusive(async () => {
-      let dataSourceId = null; let title = '';
       const warnings = [];
-      try {
-        const db = await client.retrieveDatabase(id);
-        const list = Array.isArray(db.data_sources) ? db.data_sources.filter((d) => typeof d?.id === 'string') : [];
-        if (!list.length) throw new UserError('이 DB 에서 데이터 소스를 찾지 못했습니다.');
-        dataSourceId = validDsId(list[0].id);
-        if (!dataSourceId) throw new UserError('노션이 돌려준 데이터 소스 ID 형식이 올바르지 않습니다.');
-        if (list.length > 1) warnings.push(`이 DB 에는 데이터 소스가 ${list.length}개 있습니다. 첫 번째("${clip(list[0].name, 40)}")를 씁니다.`);
-        title = Array.isArray(db.title) ? db.title.map((t) => t?.plain_text ?? '').join('') : '';
-      } catch (e) {
-        if (!(e instanceof NotionError) || e.status !== 404 && e.status !== 400) throw e;
-        // 주소의 ID 가 데이터 소스 ID 일 수도 있다.
-        const ds = await client.retrieveDataSource(id);
-        dataSourceId = validDsId(ds.id ?? id);
-        if (!dataSourceId) throw new UserError('노션이 돌려준 데이터 소스 ID 형식이 올바르지 않습니다.');
-      }
-      const ds = await client.retrieveDataSource(dataSourceId);
+      const resolved = await resolveDataSource(id, warnings);
+      const dataSourceId = resolved.dataSourceId;
+      let title = resolved.title;
+      const ds = resolved.ds ?? await client.retrieveDataSource(dataSourceId);
       if (!title) title = Array.isArray(ds.title) ? ds.title.map((t) => t?.plain_text ?? '').join('') : '';
       const info = schemaInfo(ds, cfg().mapping);
       if (ds.id !== undefined && validDsId(ds.id) !== dataSourceId) throw new UserError('노션이 돌려준 데이터 소스 ID 가 요청과 다릅니다.');

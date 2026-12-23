@@ -123,7 +123,7 @@ test('클라이언트: 호스트 고정. 테스트용 baseUrl 은 로컬 http �
   }
   // 보관(archive)·삭제 호출이 클라이언트에 없다
   const c = createNotionClient({ getToken: () => FAKE_TOKEN, fetchImpl });
-  assert.deepEqual(Object.keys(c).sort(), ['createPage', 'queryAll', 'retrieveDataSource', 'retrieveDatabase', 'updatePage']);
+  assert.deepEqual(Object.keys(c).sort(), ['createPage', 'listChildren', 'queryAll', 'retrieveDataSource', 'retrieveDatabase', 'retrievePage', 'updatePage']);
   const src = await fs.readFile(path.join(root, 'src/main/notion/client.js'), 'utf8');
   assert.ok(!/archived|in_trash|DELETE/.test(src));
 });

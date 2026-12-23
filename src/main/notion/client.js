@@ -72,8 +72,8 @@ const checkId = (id) => {
 
 const STATUS_MESSAGES = {
   401: '노션 토큰이 올바르지 않거나 만료됐습니다. 시크릿을 다시 붙여 넣으세요.',
-  403: '이 통합에 권한이 없습니다. 노션 DB 의 ··· 메뉴 → 연결에서 통합을 추가했는지 확인하세요.',
-  404: '노션에서 찾을 수 없습니다. 주소가 맞는지, 그 DB 에 통합을 연결했는지 확인하세요.',
+  403: '이 통합에 권한이 없습니다. 노션 페이지(또는 DB) 오른쪽 위 ··· → 연결에서 통합을 추가했는지 확인하세요.',
+  404: '노션에서 찾을 수 없습니다. 주소가 맞는지, 그 페이지(또는 DB) 오른쪽 위 ··· → 연결에 통합을 추가했는지 확인하세요.',
   409: '노션에서 충돌이 났습니다. 잠시 뒤 다시 시도하세요.',
   429: '노션 요청이 너무 많아 잠시 제한됐습니다. 잠시 뒤 다시 시도하세요.',
 };
@@ -158,6 +158,22 @@ export function createNotionClient({
   return {
     retrieveDatabase: async (id) => request('GET', `/databases/${checkId(id)}`, undefined, { retryServerErrors: true }),
     retrieveDataSource: async (id) => request('GET', `/data_sources/${checkId(id)}`, undefined, { retryServerErrors: true }),
+    retrievePage: async (id) => request('GET', `/pages/${checkId(id)}`, undefined, { retryServerErrors: true }),
+    /** 블록(페이지)의 바로 아래 자식 블록들(100개씩, 최대 maxPages 번). 읽기만 한다. */
+    async listChildren(blockId, { maxPages = 5 } = {}) {
+      checkId(blockId);
+      const out = [];
+      let cursor;
+      for (let i = 0; i < maxPages; i++) {
+        const q = `page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`;
+        const r = await request('GET', `/blocks/${blockId}/children?${q}`, undefined, { retryServerErrors: true });
+        if (!Array.isArray(r.results)) throw new NotionError('노션 응답 형식이 예상과 다릅니다.', { code: 'BAD_RESPONSE' });
+        out.push(...r.results);
+        if (!r.has_more || typeof r.next_cursor !== 'string') break;
+        cursor = r.next_cursor;
+      }
+      return out;
+    },
     /** 데이터 소스의 모든 행(100개씩 나눠서). */
     async queryAll(dataSourceId, { maxPages = 500, onProgress } = {}) {
       checkId(dataSourceId);
