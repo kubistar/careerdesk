@@ -159,3 +159,17 @@ export function latestApplicationByPosting(apps) {
   return m;
 }
 
+
+/** 지원 상태 고르기 칸(노션 지원상태와 같은 8가지). 값은 main 의 APPLICATION_STATUSES 와 같다. */
+export const STATUS_SELECT = [
+  ['interested', '관심'], ['preparing', '지원 예정'], ['submitted', '서류 제출'], ['doc_passed', '코테·과제'],
+  ['interview', '면접'], ['final_passed', '최종 합격'], ['failed', '불합격'], ['withdrawn', '마감·포기'],
+];
+/** 지원 기록 → 고르기 칸 값. 기록이 없으면 ''. */
+export function statusSelectValue(app) {
+  const d = app?.data;
+  if (!d) return '';
+  if (d.result === 'failed' || d.result === 'withdrawn') return d.result;
+  if (d.result === 'passed') return 'final_passed';
+  return d.stage;
+}

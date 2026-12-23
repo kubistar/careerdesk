@@ -4,7 +4,9 @@ import { ENUMS } from '../core/schema.js';
 import {
   addVersion, readVersion, updateVersion, submitVersion, documentTree, coverLetterItems, createPostingCopy,
 } from '../core/documents.js';
-import { createApplication, changeStage, updateApplication, linkSubmittedVersion, unlinkSubmittedVersion } from '../core/applications.js';
+import {
+  createApplication, changeStage, updateApplication, linkSubmittedVersion, unlinkSubmittedVersion, setPostingStatus, APPLICATION_STATUSES,
+} from '../core/applications.js';
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const MAX_JSON = 2_000_000;
@@ -99,6 +101,11 @@ export function registerDocumentIpc({ secure, getState, pickFile }) {
     if (typeof stage !== 'string' || !ENUMS.STAGES.includes(stage)) throw new Error('단계가 올바르지 않습니다.');
     const o = opts === undefined ? {} : checkObject(opts, '옵션');
     return summarize(await changeStage(lib(), id, stage, { note: optStr(o.note ?? '', 500, '메모'), baseHash: baseHashOf(o) }));
+  });
+  secure('application:setStatus', async (postingId, status) => {
+    checkId(postingId, 'pst', '공고 ID');
+    if (typeof status !== 'string' || !APPLICATION_STATUSES.includes(status)) throw new Error('지원 상태가 올바르지 않습니다.');
+    return summarize(await setPostingStatus(lib(), postingId, status));
   });
   secure('application:update', async (id, patch, opts) => {
     checkId(id, 'app', '지원 ID');

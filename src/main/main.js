@@ -100,13 +100,14 @@ async function runApp() {
       // 개발용: SMOKE_SHOT_DIR 이 있으면 주요 화면을 PNG 로 남긴다(창은 띄우지 않은 채 그린다).
       if (process.env.SMOKE_SHOT_DIR) {
         win.setContentSize(1372, 860);
-        for (const r of ['dashboard', 'postings']) {
+        const shots = { dashboard: 'dashboard', postings: 'postings', ...(res.shotRoutes ?? {}) };
+        for (const [name, r] of Object.entries(shots)) {
           await win.webContents.executeJavaScript(`(async () => { location.hash = '#/${r}'; const c = document.getElementById('content');
             for (let i = 0; i < 300 && !(c.dataset.route === '#/${r}' && c.dataset.state === 'ready'); i++) await new Promise((x) => setTimeout(x, 30));
             c.scrollTop = 0; await new Promise((x) => setTimeout(x, 300)); return { hash: location.hash, route: c.dataset.route, state: c.dataset.state }; })()`).then((x) => console.log('SMOKE SHOT', JSON.stringify(x)));
           win.webContents.invalidate();
           await new Promise((x) => setTimeout(x, 800));
-          fs.writeFileSync(path.join(process.env.SMOKE_SHOT_DIR, `${r}.png`), (await win.webContents.capturePage()).toPNG());
+          fs.writeFileSync(path.join(process.env.SMOKE_SHOT_DIR, `${name}.png`), (await win.webContents.capturePage()).toPNG());
         }
       }
       const bad = res.routes.filter((r) => r.state !== 'ready' || !r.title);

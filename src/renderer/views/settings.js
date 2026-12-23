@@ -17,6 +17,9 @@ export async function render(ctx) {
       infoRow('폴더', h('span', { dataset: { role: 'library-path' } }, info.path)),
       infoRow('출처', SOURCE_LABELS[info.source] ?? info.source),
       infoRow('설정 파일', info.configPath)),
+    h('p', { class: 'hint' }, info.source === 'default'
+      ? '기본 위치는 이 컴퓨터에 로그인한 사용자 폴더 안입니다. 다른 사람이 설치하면 그 사람의 폴더에 따로 만들어지고, 노션 시크릿·AI 연결 안내도 그 컴퓨터 기준으로 다시 만들어집니다.'
+      : '지정한 폴더를 쓰고 있습니다.'),
     h('p', { class: 'hint' }, 'OneDrive·iCloud 같은 동기화 폴더는 파일이 겹쳐 쓰일 수 있으니 피하세요.'),
     libNote,
     h('div', { class: 'row' },

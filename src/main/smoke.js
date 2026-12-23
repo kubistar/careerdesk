@@ -252,6 +252,17 @@ export function smokeScript(ids) {
     const locked = await window.api.updateVersion(docId, 2, { content: '몰래 수정' });
     results.checks.push(['제출본 수정 거부', locked.ok === false && locked.error.code === 'LOCKED']);
 
+    // 버전 비교: v002 를 바탕(v001)과 비교하면 바뀐 줄이 보인다
+    q('[data-action="compare-versions"]').click();
+    await waitFor(() => location.hash.startsWith('#/documents/' + docId + '/compare') && Boolean(q('[data-role="diff"]')));
+    await waitReady();
+    results.checks.push(['버전 비교 화면', q('[data-compare="before"]')?.value === '1' && q('[data-compare="after"]')?.value === '2'
+      && Boolean(q('[data-role="diff"] del')) && q('[data-role="diff"] ins')?.textContent === 'v2' && /[+][0-9]+자/.test(q('[data-role="compare-summary"]')?.textContent ?? '')]);
+    q('[data-action="compare-swap"]').click();
+    await waitFor(() => q('[data-compare="before"]')?.value === '2');
+    results.shotRoutes = { compare: 'documents/' + docId + '/compare/1/2' };
+    results.checks.push(['버전 비교 맞바꾸기', q('[data-compare="before"]')?.value === '2' && q('[data-compare="after"]')?.value === '1']);
+
     // 공고용 사본이 공고 상세의 "연결된 서류"에 보인다
     const copy = await window.api.copyDocumentForPosting(docId, ids.postingId);
     results.checks.push(['공고용 사본 만들기', copy.ok && copy.value.created === true]);
@@ -260,9 +271,13 @@ export function smokeScript(ids) {
     await visit('#/postings/' + ids.postingId);
     results.checks.push(['공고에 연결된 서류 표시', document.body.textContent.includes('스모크 이력서 - ')]);
 
-    // 지원 현황: 만들기 → 단계 변경 → events 기록
-    q('[data-action="create-application"]').click();
-    await waitFor(() => location.hash === '#/documents/applications');
+    // 지원 현황: 공고 상세의 지원 상태 고르기로 만들기 → 보드에서 단계 변경 → events 기록
+    const detailStatus = q('[data-status-select="' + ids.postingId + '"]');
+    results.checks.push(['공고 상세 지원 상태 칸', Boolean(detailStatus) && detailStatus.value === '']);
+    results.shotRoutes.posting = 'postings/' + ids.postingId;
+    setv(detailStatus, 'interested');
+    for (let i = 0; i < 130; i++) { const r = await window.api.list('application'); if (r.ok && r.value.length === 1) break; await wait(30); }
+    location.hash = '#/documents/applications';
     await waitReady();
     const stageSel = q('[data-stage-select]');
     results.checks.push(['지원 카드 생성', Boolean(stageSel) && stageSel.value === 'interested']);

@@ -21,7 +21,8 @@ export async function render(ctx) {
   const wantNumber = Number.parseInt(ctx.segments[1] ?? '', 10);
 
   const layout = h('div', { class: 'docs-layout' }, treePane(ctx, tree, postings, docId));
-  if (doc) layout.append(await docPane(ctx, { doc, tree, postings, experiences, wantNumber }));
+  if (doc && ctx.segments[1] === 'compare') layout.append(await (await import('./documentCompare.js')).render(ctx, { doc, tree }));
+  else if (doc) layout.append(await docPane(ctx, { doc, tree, postings, experiences, wantNumber }));
   else if (docId) layout.append(card(null, emptyState('서류를 찾을 수 없습니다.', '삭제했거나 휴지통으로 옮긴 서류일 수 있습니다.')));
   else layout.append(card(null, emptyState(tree.length ? '왼쪽에서 서류를 고르세요.' : '아직 서류가 없습니다.', '"문서 만들기"로 이력서·자소서·포트폴리오를 만들고, 버전을 쌓아 가세요.')));
   return {
@@ -114,7 +115,11 @@ async function docPane(ctx, { doc, tree, postings, experiences, wantNumber }) {
     base ? h('p', { class: 'hint' }, '원본: ', h('a', { href: `#/documents/${base.id}` }, base.data.title), posting ? [' · 공고: ', h('a', { href: `#/postings/${posting.id}` }, posting.data.title)] : null) : null,
     !base && copies.length ? h('p', { class: 'hint' }, `공고용 사본 ${copies.length}개: `, copies.map((c, i) => [i ? ', ' : '', h('a', { href: `#/documents/${c.id}` }, postings.find((p) => p.id === c.data.postingId)?.data.title ?? c.data.title)])) : null);
 
-  const timeline = card(`버전 (${versions.length})`, versions.length
+  const comparable = versions.length + (base ? base.versions.length : copies.reduce((n, c) => n + c.versions.length, 0));
+  const compareBtn = comparable >= 2 ? h('div', { class: 'row', style: { marginTop: '0', marginBottom: '8px' } },
+    button('버전 비교', { action: 'compare-versions', onClick: () => ctx.navigate(`#/documents/${doc.id}/compare${selected ? `/${selected.number}` : ''}`) }),
+    h('span', { class: 'hint' }, base ? '이 사본의 버전끼리, 또는 원본과 비교합니다.' : '고른 버전을 그 바탕 버전(없으면 바로 앞 버전)과 비교합니다.')) : null;
+  const timeline = card(`버전 (${versions.length})`, compareBtn, versions.length
     ? h('ul', { class: 'timeline' }, versions.map((v) => h('li', null, h('a', {
       class: `version-item${selected && v.number === selected.number ? ' active' : ''}`, href: `#/documents/${doc.id}/${v.number}`, dataset: { version: v.number },
     }, h('span', { class: 'version-no' }, vLabel(v.number)),

@@ -2,9 +2,10 @@
 import { h } from '../ui/dom.js';
 import { card, button, badge, chips, infoRow, errorBox, confirmDialog, emptyState } from '../ui/components.js';
 import { api } from '../api.js';
-import { LEVEL_LABELS, RELATION_LABELS, deadlineText, isClosed, formatDateTime, STAGE_LABELS, DOC_KIND_LABELS, SCOPE_LABELS } from '../ui/format.js';
+import { LEVEL_LABELS, RELATION_LABELS, deadlineText, isClosed, formatDateTime, DOC_KIND_LABELS, SCOPE_LABELS } from '../ui/format.js';
 import { postingForm, resolveRefs } from './postings.js';
 import { experiencesOfPosting } from '../ui/links.js';
+import { statusSelect } from '../ui/statusSelect.js';
 
 function lines(title, arr) {
   return card(title, arr.length
@@ -29,13 +30,6 @@ export async function render(ctx) {
   const copies = docTree.filter((d) => d.data.postingId === id);
   // 이 공고의 질문 + 같은 회사의 회사 질문
   const relatedQuestions = questions.filter((q) => q.data.postingId === id || (q.data.scope === 'company' && p.companyId && q.data.companyId === p.companyId));
-  const createApplication = async () => {
-    try {
-      await api.createApplication(id);
-      ctx.toast('지원 현황을 만들었습니다.');
-      ctx.navigate('#/documents/applications');
-    } catch (e) { ctx.toast(e.message, 'error'); }
-  };
 
   // AI 분석 초안 "반영": 공고의 업무·자격·우대·키워드 목록에 합집합으로 합친다.
   const analysisCard = (d) => {
@@ -69,6 +63,10 @@ export async function render(ctx) {
       h('p', null, h('a', { href: '#/postings' }, '← 공고 목록')),
       card('요약',
         h('dl', { class: 'info' },
+          infoRow('지원 상태', h('span', { class: 'kv' }, statusSelect({ postingId: id, app: application }),
+            h('span', { class: 'hint', style: { margin: '0' } }, application
+              ? ['단계 기록 ', String(application.data.events.length), '개 · ', h('a', { href: '#/documents/applications' }, '지원 현황 보드'), notionUrl ? ' · 노션에는 다음 동기화 때 반영' : '']
+              : '고르면 지원 기록이 만들어집니다'))),
           infoRow('회사', company ? h('a', { href: `#/companies/${company.id}` }, company.data.name) : (p.companyName || '-')),
           infoRow('직무', role ? role.data.name : '-'),
           infoRow('연차', `${LEVEL_LABELS[p.level] ?? '-'}${p.levelText ? ` (${p.levelText})` : ''}`),
@@ -87,11 +85,6 @@ export async function render(ctx) {
       lines('우대 사항', p.preferred),
       ...analyses.map(analysisCard),
       card('공고 본문', current.body ? h('div', { class: 'pre', id: 'posting-body' }, current.body) : emptyState('본문이 비어 있습니다.')),
-      card('지원 현황',
-        application
-          ? h('p', null, `현재 단계: ${STAGE_LABELS[application.data.stage]} · `, h('a', { href: '#/documents/applications' }, '지원 현황 보기'))
-          : h('p', { class: 'muted' }, '아직 이 공고에 지원 현황이 없습니다.'),
-        application ? null : button('지원 현황 만들기', { variant: 'primary', action: 'create-application', onClick: createApplication })),
       card('연결된 서류·질문',
         h('div', { class: 'section-title' }, `이 공고용 서류 (${copies.length})`),
         copies.length

@@ -6,6 +6,7 @@ import {
 } from '../ui/components.js';
 import { api } from '../api.js';
 import { isId } from '../ui/ids.js';
+import { statusSelect } from '../ui/statusSelect.js';
 import {
   LEVEL_LABELS, RELATION_LABELS, DEADLINE_TYPE_LABELS, deadlineText, isClosed, applicationStatus, latestApplicationByPosting, STATUS_FILTERS,
 } from '../ui/format.js';
@@ -91,11 +92,10 @@ async function renderList(ctx) {
     const more = rows.length - page.length;
     listBox.replaceChildren(
       table(['제목', '회사', '상태', '마감', '직무', '연차', '구분'], page.map((p) => {
-        const st = statusOf.get(p.id);
         return h('tr', { class: 'clickable', dataset: { postingId: p.id }, onclick: () => ctx.navigate(`#/postings/${p.id}`) },
           h('td', { class: 'title-cell' }, h('a', { href: `#/postings/${p.id}` }, p.data.title || '(제목 없음)')),
           h('td', null, nameOf(p) || '-'),
-          h('td', { class: 'nowrap' }, st.key === 'none' ? h('span', { class: 'muted' }, '-') : h('span', { class: `status-badge s-${st.key}` }, st.label)),
+          h('td', { class: 'nowrap' }, statusSelect({ postingId: p.id, app: appOf.get(p.id), onSaved: (rec) => { appOf.set(p.id, rec); statusOf.set(p.id, applicationStatus(rec)); } })),
           h('td', { class: 'nowrap' }, isClosed(p.data) ? badge('마감됨') : deadlineText(p.data)),
           h('td', { class: 'nowrap muted-cell' }, roleName.get(p.data.roleId) ?? '-'),
           h('td', { class: 'nowrap muted-cell' }, LEVEL_LABELS[p.data.level] ?? '-'),

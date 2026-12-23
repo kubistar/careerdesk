@@ -99,3 +99,46 @@ export async function unlinkSubmittedVersion(library, id, versionId) {
   return library.update(id, { submittedVersionIds: cur.data.submittedVersionIds.filter((v) => v !== versionId) }, { baseHash: cur.contentHash });
 }
 
+
+/**
+ * 화면의 "지원 상태" 하나(노션 지원상태와 같은 칸)를 단계·결과로 풀어 저장한다.
+ * 지원 기록이 없으면 만든다. 단계가 바뀌면 events 에 남기고, 서류 제출로 처음 바뀌면 제출일을 적는다.
+ * 불합격·마감·포기는 단계를 그대로 두고 결과만 바꾼다(어느 단계에서 떨어졌는지 남도록).
+ */
+export const APPLICATION_STATUSES = ['interested', 'preparing', 'submitted', 'doc_passed', 'interview', 'final_passed', 'failed', 'withdrawn'];
+
+export function statusToPatch(status) {
+  if (status === 'final_passed') return { stage: 'final', result: 'passed' };
+  if (status === 'failed' || status === 'withdrawn') return { stage: null, result: status };
+  if (ENUMS.STAGES.includes(status)) return { stage: status, result: 'pending' };
+  return null;
+}
+
+/** 지원 기록의 단계·결과 → 화면 상태 키(APPLICATION_STATUSES 중 하나). */
+export function statusOf(data) {
+  if (!data) return null;
+  if (data.result === 'failed' || data.result === 'withdrawn') return data.result;
+  if (data.result === 'passed') return 'final_passed';
+  return data.stage;
+}
+
+export async function setPostingStatus(library, postingId, status, { note = '' } = {}) {
+  const want = statusToPatch(status);
+  if (!want) throw new ValidationError(['지원 상태가 올바르지 않습니다.']);
+  if (typeof note !== 'string' || note.length > 500) throw new ValidationError(['메모가 올바르지 않거나 너무 깁니다.']);
+  const { record } = await createApplication(library, postingId);
+  return withLock(path.join(library.tmpDir, `status-${record.id}.lock`), async () => {
+    const cur = await requireApplication(library, record.id);
+    const patch = {};
+    const stage = want.stage ?? cur.data.stage;
+    if (stage !== cur.data.stage) {
+      const at = library._now().toISOString();
+      patch.stage = stage;
+      patch.events = [...cur.data.events, { stage, at, note: note.trim() }];
+      if (stage === 'submitted' && !cur.data.submittedAt) patch.submittedAt = at;
+    }
+    if (want.result !== cur.data.result) patch.result = want.result;
+    if (!Object.keys(patch).length) return cur;
+    return library.update(cur.id, patch, { baseHash: cur.contentHash });
+  });
+}

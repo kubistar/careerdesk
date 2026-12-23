@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('api', Object.freeze({
   copyDocumentForPosting: call('document:copyForPosting'),
   createApplication: call('application:create'),
   setApplicationStage: call('application:setStage'),
+  setPostingStatus: call('application:setStatus'),
   updateApplication: call('application:update'),
   linkApplicationVersion: call('application:linkVersion'),
   unlinkApplicationVersion: call('application:unlinkVersion'),

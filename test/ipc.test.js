@@ -165,6 +165,21 @@ test('지원 현황 IPC: 일반 create/update 로는 못 만들고, 전용 채�
   await t.done();
 });
 
+test('지원 상태 IPC: 공고 ID 와 상태 하나로 저장하고, 잘못된 값은 거부한다', async () => {
+  const t = await setup();
+  t.library.enableListCache();
+  const posting = await t.library.create('posting', { title: '공고' }, '');
+  assert.equal((await t.call('entity:list', 'application')).value.length, 0);
+  const r = await t.call('application:setStatus', posting.id, 'failed');
+  assert.equal(r.ok, true);
+  assert.equal(r.value.data.result, 'failed');
+  assert.equal((await t.call('entity:list', 'application')).value[0].data.result, 'failed', '목록 기억이 있어도 바로 보인다');
+  assert.equal((await t.call('application:setStatus', posting.id, 'boss')).ok, false);
+  assert.equal((await t.call('application:setStatus', '../x', 'interested')).ok, false);
+  assert.equal((await t.call('application:setStatus', posting.id, { toString: () => 'interested' })).ok, false);
+  await t.done();
+});
+
 test('entity:create: origin/aiAgent/draft/adoptedAt 입력은 무시하고 항상 사용자 것으로 만든다', async () => {
   const t = await setup();
   const r = await t.call('entity:create', 'experience', { title: '내 경험', origin: 'ai', aiAgent: 'evil-ai', draft: true, adoptedAt: '2020-01-01T00:00:00.000Z' }, '메모');

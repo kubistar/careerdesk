@@ -53,6 +53,7 @@ export const api = {
   copyDocumentForPosting: (baseDocId, postingId, opts) => unwrap(need().copyDocumentForPosting(baseDocId, postingId, opts)),
   createApplication: (postingId) => unwrap(need().createApplication(postingId)),
   setApplicationStage: (id, stage, opts) => unwrap(need().setApplicationStage(id, stage, opts)),
+  setPostingStatus: (postingId, status) => unwrap(need().setPostingStatus(postingId, status)),
   updateApplication: (id, patch, opts) => unwrap(need().updateApplication(id, patch, opts)),
   linkApplicationVersion: (id, docId, number) => unwrap(need().linkApplicationVersion(id, docId, number)),
   unlinkApplicationVersion: (id, versionId) => unwrap(need().unlinkApplicationVersion(id, versionId)),
@@ -90,7 +91,7 @@ export const api = {
 
 // 파일을 바꾸는 호출은 시작과 끝 시각을 기억한다.
 const WRITERS = ['create', 'update', 'trash', 'savePosting', 'capturePage', 'savePastedPage', 'saveAnswer', 'addVersion', 'updateVersion', 'submitVersion',
-  'importFile', 'copyDocumentForPosting', 'createApplication', 'setApplicationStage', 'updateApplication', 'linkApplicationVersion', 'unlinkApplicationVersion',
+  'importFile', 'copyDocumentForPosting', 'createApplication', 'setApplicationStage', 'setPostingStatus', 'updateApplication', 'linkApplicationVersion', 'unlinkApplicationVersion',
   'adoptDraft', 'dismissDraft', 'acceptInbox', 'addInboxCandidate', 'dismissInbox', 'notionSync'];
 for (const name of WRITERS) {
   const fn = api[name];
