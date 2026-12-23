@@ -10,7 +10,7 @@
 
 ### Windows
 
-1. [Releases](../../releases)에서 `CareerDesk-Setup-<버전>.exe`를 받아 실행합니다.
+1. [최신 릴리스](https://github.com/kubistar/careerdesk/releases/latest)에서 `CareerDesk-Setup-<버전>.exe`를 받아 실행합니다.
 2. "Windows의 PC 보호" 화면(SmartScreen)이 나오면 **추가 정보 → 실행**을 누릅니다.
 3. 설치 폴더를 고르고 설치합니다. "모든 사용자/현재 사용자" 선택 화면은 나오지 않습니다. 항상 현재 사용자 계정에만 설치되며 관리자 권한이 필요 없습니다.
 
@@ -18,7 +18,7 @@
 
 ### macOS
 
-1. [Releases](../../releases)에서 내 Mac에 맞는 dmg를 받습니다. Apple 칩(M1~)은 `CareerDesk-<버전>-arm64.dmg`, Intel Mac은 `CareerDesk-<버전>-x64.dmg`입니다.
+1. [최신 릴리스](https://github.com/kubistar/careerdesk/releases/latest)에서 내 Mac에 맞는 dmg를 받습니다. Apple 칩(M1~)은 `CareerDesk-<버전>-arm64.dmg`, Intel Mac은 `CareerDesk-<버전>-x64.dmg`입니다.
 2. dmg를 열어 CareerDesk를 응용 프로그램 폴더로 옮깁니다.
 3. 처음 열 때 "확인되지 않은 개발자" 경고가 나오면 **시스템 설정 → 개인정보 보호 및 보안**에서 아래쪽의 **그래도 열기**를 누릅니다.
 4. 그래도 "손상되었기 때문에 열 수 없습니다"라고 나오면 터미널에서 격리 속성을 지웁니다.
@@ -34,7 +34,7 @@ brew tap kubistar/careerdesk
 brew install --cask careerdesk
 ```
 
-`kubistar`는 이 저장소를 올린 GitHub 계정 이름입니다. Homebrew로 설치해도 서명이 없으므로 처음 실행할 때 위의 "그래도 열기"가 필요할 수 있습니다.
+tap 저장소는 [kubistar/homebrew-careerdesk](https://github.com/kubistar/homebrew-careerdesk)입니다. Homebrew로 설치해도 서명이 없으므로 처음 실행할 때 위의 "그래도 열기"가 필요할 수 있습니다.
 `brew uninstall --cask careerdesk`는 앱만 지우고 내 기록은 남깁니다.
 
 ## 내 데이터
