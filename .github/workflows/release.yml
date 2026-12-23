@@ -11,8 +11,22 @@ permissions:
   contents: write
 
 jobs:
+  # 초안 Release 를 먼저 하나 만든다. 없으면 electron-builder 가 파일을 동시에 올리면서 초안을 두 개 만들 수 있다(v0.1.0 때 실제로 생김).
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 초안 Release 만들기(이미 있으면 그대로)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "${TAG#v}" --notes ""
+
   release:
     name: build (${{ matrix.os }})
+    needs: prepare
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
