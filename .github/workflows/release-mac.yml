@@ -1,0 +1,62 @@
+name: Release (macOS만 다시 빌드)
+
+# 태그 Release 워크플로에서 맥 빌드만 러너를 못 받아 취소됐을 때 쓴다.
+# 이미 있는 태그의 초안 Release 에 dmg(arm64·x64)를 올린다. 러너 종류를 골라 다른 맥 러너 풀로 돌릴 수 있다.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '이미 올린 태그 (예: v0.2.0)'
+        required: true
+      runner:
+        description: '맥 러너'
+        required: true
+        default: macos-15-intel
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-14
+          - macos-latest
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - name: 태그 형식 확인
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "태그 형식이 아닙니다: $TAG"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: 의존성 설치
+        run: npm ci
+      - name: Electron 바이너리 설치 확인
+        run: |
+          node node_modules/electron/install.js
+          npx electron --version
+      - name: 테스트
+        run: npm test
+      - name: 빌드하고 Release 초안에 올리기
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --mac --publish always
+      - name: sha256 출력 (Homebrew cask 갱신용)
+        run: |
+          cd dist
+          for f in *.dmg; do
+            s=$(shasum -a 256 "$f" | cut -d' ' -f1)
+            echo "$s  $f"
+            echo "$s  $f" >> "$GITHUB_STEP_SUMMARY"
+          done
