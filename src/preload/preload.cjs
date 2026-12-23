@@ -50,6 +50,22 @@ contextBridge.exposeInMainWorld('api', Object.freeze({
   showTrash: call('shell:showTrash'),
   chooseLibrary: call('settings:chooseLibrary'),
   appReady: call('app:ready'),
+  notionStatus: call('notion:status'),
+  notionSetToken: call('notion:setToken'),
+  notionClearToken: call('notion:clearToken'),
+  notionConnect: call('notion:connect'),
+  notionSaveSettings: call('notion:saveSettings'),
+  notionMappingReport: call('notion:mappingReport'),
+  notionPreview: call('notion:preview'),
+  notionSync: call('notion:sync'),
+  notionResetLinks: call('notion:resetLinks'),
+  notionLinks: call('notion:links'),
+  onNotionProgress: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('notion:progress', handler);
+    return () => ipcRenderer.removeListener('notion:progress', handler);
+  },
   onLibraryChanged: (cb) => {
     if (typeof cb !== 'function') return () => {};
     const handler = (_e, payload) => cb(payload);

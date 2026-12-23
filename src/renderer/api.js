@@ -74,13 +74,24 @@ export const api = {
   showTrash: () => unwrap(need().showTrash()),
   chooseLibrary: () => unwrap(need().chooseLibrary()),
   appReady: (info) => unwrap(need().appReady(info)),
+  notionStatus: () => unwrap(need().notionStatus()),
+  notionSetToken: (token) => unwrap(need().notionSetToken(token)),
+  notionClearToken: () => unwrap(need().notionClearToken()),
+  notionConnect: (url) => unwrap(need().notionConnect(url)),
+  notionSaveSettings: (patch) => unwrap(need().notionSaveSettings(patch)),
+  notionMappingReport: () => unwrap(need().notionMappingReport()),
+  notionPreview: () => unwrap(need().notionPreview()),
+  notionSync: (opts) => unwrap(need().notionSync(opts)),
+  notionResetLinks: () => unwrap(need().notionResetLinks()),
+  notionLinks: () => unwrap(need().notionLinks()),
+  onNotionProgress: (cb) => (raw ? raw.onNotionProgress(cb) : () => {}),
   onLibraryChanged: (cb) => (raw ? raw.onLibraryChanged(cb) : () => {}),
 };
 
 // 파일을 바꾸는 호출은 시작과 끝 시각을 기억한다.
 const WRITERS = ['create', 'update', 'trash', 'savePosting', 'capturePage', 'savePastedPage', 'saveAnswer', 'addVersion', 'updateVersion', 'submitVersion',
   'importFile', 'copyDocumentForPosting', 'createApplication', 'setApplicationStage', 'updateApplication', 'linkApplicationVersion', 'unlinkApplicationVersion',
-  'adoptDraft', 'dismissDraft', 'acceptInbox', 'addInboxCandidate', 'dismissInbox'];
+  'adoptDraft', 'dismissDraft', 'acceptInbox', 'addInboxCandidate', 'dismissInbox', 'notionSync'];
 for (const name of WRITERS) {
   const fn = api[name];
   api[name] = (...args) => { selfWrite.at = Date.now(); return fn(...args).finally(() => { selfWrite.at = Date.now(); }); };

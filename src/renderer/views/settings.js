@@ -3,6 +3,7 @@ import { h } from '../ui/dom.js';
 import { card, button, infoRow, field, textInput, textArea, errorBox, badge, table, confirmDialog } from '../ui/components.js';
 import { api } from '../api.js';
 import { formatDateTime, activityText, AI_VISIBILITY_LABELS } from '../ui/format.js';
+import { notionCard } from './notionCard.js';
 
 const SOURCE_LABELS = { argv: '실행 인자(--library)', env: '환경변수', config: '설정 파일', default: '기본 위치' };
 
@@ -106,8 +107,11 @@ export async function render(ctx) {
       } catch (e) { lbStatus.replaceChildren(errorBox(e.message)); }
     } })));
 
+  let notion = null;
+  try { notion = await notionCard(ctx); } catch (e) { notion = card('노션 연동', errorBox(e.message)); }
+
   const versionCard = card('버전 정보', h('dl', { class: 'info' }, infoRow('앱 버전', info.version), infoRow('운영체제', info.platform)),
     h('p', { class: 'hint' }, badge('텔레메트리 없음'), ' 이 앱은 사용 기록을 밖으로 보내지 않습니다.'));
 
-  return { title: '설정', sub: '라이브러리 위치와 AI 연결을 설정합니다.', node: h('div', { class: 'stack' }, libraryCard, connectCard, logCard, visCard, crawlCard, levelCard, versionCard) };
+  return { title: '설정', sub: '라이브러리 위치와 AI 연결을 설정합니다.', node: h('div', { class: 'stack' }, libraryCard, connectCard, logCard, visCard, crawlCard, levelCard, notion, versionCard) };
 }

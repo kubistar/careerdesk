@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { resolveLibraryPath, configPathFor, defaultConfigPath, isAcceptableLibraryPath } from '../core/paths.js';
 import { atomicWrite, withLock } from '../core/fsutil.js';
+import { DEFAULT_MAPPING, SCOPES } from '../core/notionSync.js';
 
 export const DEFAULT_CONFIG = {
   schemaVersion: 1,
@@ -13,7 +14,31 @@ export const DEFAULT_CONFIG = {
     interviewQuestion: true, document: false, application: true, inbox: true,
   },
   levelBoundaries: { entryMaxYears: 0, juniorMaxYears: 3, midMaxYears: 7 },
+  // 노션 연동 설정(비밀 아님). 시크릿 토큰은 여기에 두지 않고 userData 의 암호화 파일에만 둔다.
+  notion: {
+    databaseUrl: '', dataSourceId: '', databaseTitle: '', mapping: { ...DEFAULT_MAPPING },
+    scope: 'exclude_closed', pushNew: true, autoSync: false,
+  },
 };
+
+const NOTION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function mergeNotion(base, over) {
+  const out = structuredClone(base);
+  if (!over || typeof over !== 'object') return out;
+  if (typeof over.databaseUrl === 'string' && over.databaseUrl.length <= 2000) out.databaseUrl = over.databaseUrl;
+  if (typeof over.databaseTitle === 'string' && over.databaseTitle.length <= 300) out.databaseTitle = over.databaseTitle;
+  if (typeof over.dataSourceId === 'string' && (over.dataSourceId === '' || NOTION_UUID.test(over.dataSourceId))) out.dataSourceId = over.dataSourceId;
+  if (over.mapping && typeof over.mapping === 'object') {
+    for (const k of Object.keys(DEFAULT_MAPPING)) {
+      const v = over.mapping[k];
+      if (typeof v === 'string' && v.trim().length <= 100) out.mapping[k] = v.trim();
+    }
+  }
+  if (SCOPES.includes(over.scope)) out.scope = over.scope;
+  if (typeof over.pushNew === 'boolean') out.pushNew = over.pushNew;
+  if (typeof over.autoSync === 'boolean') out.autoSync = over.autoSync;
+  return out;
+}
 
 export function mergeConfig(base, over) {
   const out = structuredClone(base);
@@ -38,6 +63,7 @@ export function mergeConfig(base, over) {
       out.levelBoundaries = { entryMaxYears: a, juniorMaxYears: b, midMaxYears: c };
     }
   }
+  if (over.notion) out.notion = mergeNotion(out.notion, over.notion);
   return out;
 }
 

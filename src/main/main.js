@@ -1,5 +1,5 @@
 // 진입점. --mcp 가 있으면 창 없이 MCP 모드로, 아니면 앱 창을 연다.
-import { app, BrowserWindow, ipcMain, shell, session, dialog, clipboard, protocol } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, session, dialog, clipboard, protocol, safeStorage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -133,8 +133,17 @@ async function runApp() {
     smokeIds = await seedSmokeData({ library: state.library, collector });
   }
 
+  // 노션 연동: 시크릿은 userData 아래 safeStorage 암호화 파일에만 둔다(라이브러리·config.json 에는 두지 않는다).
+  const { createNotionService } = await import('./notion/service.js');
+  const notion = createNotionService({ getState: () => state, safeStorage, userDataDir: app.getPath('userData'),
+    // 진행률(읽은 행 수·처리한 항목 수)을 화면에 알린다. 내용 없이 숫자만 보낸다.
+    onProgress: (p) => { if (win && !win.isDestroyed()) win.webContents.send('notion:progress', { phase: p.phase, done: p.done, total: p.total ?? null }); },
+  });
+  notion.refreshAuto();
+  app.on('will-quit', () => notion.stopAuto());
+
   registerIpc({
-    ipcMain, shell, collector,
+    ipcMain, shell, collector, notion,
     getState: () => state,
     isAppUrl: sec.isAppUrl,
     // 첨부 파일 선택: 파일 경로는 이 대화상자에서만 얻는다 (렌더러가 경로를 보내지 못함).

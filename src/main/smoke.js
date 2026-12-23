@@ -337,6 +337,13 @@ export function smokeScript(ids) {
     for (let i = 0; i < 60 && !visOk; i++) { const s = await window.api.getSettings(); visOk = s.ok && s.value.aiVisibility.document === true; if (!visOk) await wait(50); }
     results.checks.push(['설정: 공개 범위 저장', visOk]);
     await window.api.setSettings({ aiVisibility: { document: false } });
+    // 노션 연동 카드: 안내·시크릿 입력(password)·미리보기, 동기화는 미리보기 전에는 꺼짐, 토큰이 화면 상태에 없음
+    const tokenInput = q('[data-role="notion-token"]');
+    results.checks.push(['설정: 노션 연동 카드', Boolean(q('[data-role="notion-card"]')) && Boolean(tokenInput) && tokenInput.type === 'password' && Boolean(q('[data-action="notion-preview"]')) && q('[data-action="notion-sync"]').disabled === true]);
+    const nst = await window.api.notionStatus();
+    results.checks.push(['노션: 상태에 토큰이 없고 기본은 자동 동기화 끔', nst.ok && nst.value.settings.autoSync === false && !JSON.stringify(nst.value).includes('"token"')]);
+    const nsync = await window.api.notionSync({});
+    results.checks.push(['노션: 미리보기 전 동기화 거부', nsync.ok === false]);
 
     // app:// 로 로드됐는지, 렌더러가 만든 항목은 AI 출처로 위조되지 않는지, 채용 페이지 확인 버튼이 있는지
     results.checks.push(['app:// 로 로드', location.protocol === 'app:' && location.host === 'careerdesk']);

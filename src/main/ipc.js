@@ -6,6 +6,7 @@ import { isInside } from '../core/fsutil.js';
 import { saveConfig } from './config.js';
 import { registerDocumentIpc } from './ipcDocuments.js';
 import { registerAiIpc } from './ipcAi.js';
+import { registerNotionIpc } from './ipcNotion.js';
 import { syncApplicationDeadlines } from '../core/applications.js';
 
 const OPENABLE_EXT = new Set(['.pdf', '.docx', '.doc', '.hwp', '.hwpx', '.md', '.txt']);
@@ -58,7 +59,7 @@ const DOCUMENT_UPDATE_KEYS = ['title', 'tags'];
 const USER_ORIGIN = { origin: 'user', aiAgent: null, draft: false, adoptedAt: null };
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => k in obj).map((k) => [k, obj[k]]));
 
-export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, collector, pickFile, pickFolder, clipboard, appInfo }) {
+export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, collector, pickFile, pickFolder, clipboard, appInfo, notion }) {
   const secure = (channel, fn) => {
     ipcMain.handle(channel, (event, ...args) => {
       const url = event.senderFrame?.url ?? '';
@@ -132,11 +133,13 @@ export function registerIpc({ ipcMain, shell, getState, isAppUrl, onReady, colle
 
   registerDocumentIpc({ secure, getState, pickFile });
   registerAiIpc({ secure, getState, shell, clipboard, pickFolder, appInfo });
+  if (notion) registerNotionIpc({ secure, notion });
 
   secure('settings:get', async () => getState().config);
   // 라이브러리 위치는 여기서 바꿀 수 없다. main 의 폴더 선택 대화상자(settings:chooseLibrary)로만 바꾼다.
+  // 노션 설정도 전용 채널(notion:*)로만 바꾼다(연결 확인 없이 DB 를 바꾸지 못하게).
   secure('settings:set', async (patch) => {
-    const { libraryPath: _ignored, ...rest } = checkObject(patch, '설정');
+    const { libraryPath: _ignored, notion: _notion, ...rest } = checkObject(patch, '설정');
     return saveConfig(getState(), rest);
   });
 

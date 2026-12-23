@@ -17,6 +17,7 @@ export async function render(ctx) {
   const [rec, roles, companies, applications, docTree, questions, allDrafts, experiences] = await Promise.all([
     api.get(id), api.list('role'), api.list('company'), api.list('application'), api.documentTree(), api.list('interviewQuestion'), api.listDrafts(), api.list('experience'),
   ]);
+  const notionUrl = (await api.notionLinks().catch(() => ({})))[id] ?? null; // 노션과 연결된 공고면 그 페이지 주소(https 노션 주소만 옴)
   const linkedExperiences = experiencesOfPosting(id, experiences);
   const analyses = allDrafts.filter((d) => d.kind === 'postingAnalysis' && d.data.postingId === id);
   const p = rec.data;
@@ -80,7 +81,8 @@ export async function render(ctx) {
         p.keywords.length ? chips(p.keywords) : null,
         h('div', { class: 'row' },
           button('편집', { onClick: () => showEdit() }),
-          p.url ? button('원문 열기', { onClick: () => api.openExternal(p.url).catch((e) => ctx.toast(e.message, 'error')) }) : null)),
+          p.url ? button('원문 열기', { onClick: () => api.openExternal(p.url).catch((e) => ctx.toast(e.message, 'error')) }) : null,
+          notionUrl ? button('노션에서 열기', { action: 'open-notion', onClick: () => api.openExternal(notionUrl).catch((e) => ctx.toast(e.message, 'error')) }) : null)),
       h('div', { class: 'grid2' }, lines('주요 업무', p.duties), lines('자격 요건', p.requirements)),
       lines('우대 사항', p.preferred),
       ...analyses.map(analysisCard),
