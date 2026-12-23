@@ -1,8 +1,19 @@
 name: CI
 
 on:
+  # 태그(v*)는 Release 워크플로가 테스트까지 하므로 여기서는 브랜치만 본다.
+  # 문서·cask 사본만 바뀐 커밋은 맥 러너를 쓰지 않도록 건너뛴다.
   push:
+    branches: ['**']
+    paths-ignore: ['**/*.md', 'docs/**', 'packaging/**', 'LICENSE']
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', 'packaging/**', 'LICENSE']
+  workflow_dispatch:
+
+# 같은 브랜치에 새로 푸시하면 이전 실행은 취소한다(맥 러너 대기열 절약).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
